@@ -41,6 +41,15 @@ class SyncVerificaInstallazioneTask implements AfterSave
             return;
         }
 
+        // Other after-save hooks may save the same entity and reset change tracking.
+        // A terminal contract must still cancel any linked installation reminder.
+        $terminal = $entity->get('status') === 'Invalido'
+            || in_array($entity->get('statoContratto'), ['Annullato','Recesso','Chiuso'], true);
+        if ($terminal && $entity->get('verificaInstallazioneTaskId')) {
+            $this->sync->syncFromQuote($entity);
+            return;
+        }
+
         $installChanged = $entity->isAttributeChanged('dataInstallazione');
         $needsTask = $this->normalizeHasInstallDate($entity)
             && !$entity->get('verificaInstallazioneTaskId');
