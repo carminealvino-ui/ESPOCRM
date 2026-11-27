@@ -30,15 +30,18 @@ class QuotePricingCalculator
 
     public function __construct(
         private EntityManager $entityManager,
-        private QuoteProvvigioniSync $quoteProvvigioniSync
+        private QuoteProvvigioniSync $quoteProvvigioniSync,
+        private ArielGiftItems $arielGiftItems
     ) {}
 
     public function syncOnBeforeSave(Entity $quote): void
     {
+        $this->arielGiftItems->sync($quote);
+        if ($quote->get('productBrandId') !== '69c30625cca809977') $this->syncCostiAggiuntiviOnQuote($quote);
         $this->ensureImportoContrattoOnQuote($quote);
         $this->syncItemListLinePricingFromImportoContratto($quote);
         $this->syncItemListPrezzoCodice($quote);
-        $this->syncCostiAggiuntiviOnQuote($quote);
+        
         $this->syncTotalsAndDerivedFields($quote, true);
     }
 
@@ -48,11 +51,7 @@ class QuotePricingCalculator
      */
     public function syncFinancingFieldsOnBeforeSave(Entity $quote): void
     {
-        if ($quote->getEntityType() !== 'Quote') {
-            return;
-        }
-
-        $this->syncCostiAggiuntiviOnQuote($quote);
+        $this->syncOnBeforeSave($quote);
     }
 
     /**
@@ -148,7 +147,7 @@ class QuotePricingCalculator
             return false;
         }
 
-        $itemList = $quote->get('itemList');
+        $itemList = $this->pricingItems($quote);
 
         if (!is_array($itemList) || $itemList === []) {
             return false;
@@ -273,6 +272,14 @@ class QuotePricingCalculator
             $product = $productId
                 ? $this->entityManager->getEntityById('Product', $productId)
                 : null;
+
+            if ($product && $this->arielGiftItems->isGift($product)) {
+                foreach (['listPrice', 'unitPrice', 'amount', 'taxAmount', 'discount'] as $field) {
+                    $item = $this->itemSet($item, $field, 0.0);
+                }
+                $itemList[$index] = $item;
+                continue;
+            }
 
             $listForWeight = null;
             $listCatalog = null;
@@ -447,6 +454,18 @@ class QuotePricingCalculator
             $lineCodice = $this->floatOrNull($this->itemValue($item, 'prezzoCodice'));
 
             if ($lineCodice !== null && $lineCodice > 0) {
+                // B2C: se in riga è rimasto il netto (es. 4090.91) invece del lordo (4500), correggi.
+                if (
+                    $taxInclusive
+                    && $codiceIvi !== null && $codiceIvi > 0
+                    && $codiceNet !== null && $codiceNet > 0
+                    && abs($lineCodice - $codiceNet) < 0.02
+                    && abs($lineCodice - $codiceIvi) > 0.02
+                ) {
+                    $itemList[$index] = $this->itemSet($item, 'prezzoCodice', $codiceIvi);
+                    $changed = true;
+                }
+
                 continue;
             }
 
@@ -656,20 +675,21 @@ class QuotePricingCalculator
             }
         }
 
+        $explicitNet = $this->floatOrNull($product->get('prezzoCodice'));
+        if ($explicitNet !== null && $explicitNet > 0) return round($explicitNet,2);
+
         $ivi = $this->floatOrNull($product->get('prezzoCodiceIvaInclusa'));
 
         if ($ivi !== null && $ivi > 0) {
             return round($ivi / (1 + $aliquotaPercent / 100), 2);
         }
 
+        // Su Product il campo prezzoCodice è sempre IVA esclusa (convenzione listino).
+        // Il flag $pricesTaxInclusive riguarda solo il contratto/UI, non lo storage prodotto.
         $stored = $this->floatOrNull($product->get('prezzoCodice'));
 
         if ($stored !== null && $stored > 0) {
-            if ($pricesTaxInclusive) {
-                return round($stored / (1 + $aliquotaPercent / 100), 2);
-            }
-
-            return $stored;
+            return round($stored, 2);
         }
 
         return null;
@@ -692,16 +712,13 @@ class QuotePricingCalculator
         $ivi = $this->floatOrNull($product->get('prezzoCodiceIvaInclusa'));
 
         if ($ivi !== null && $ivi > 0) {
-            return $ivi;
+            return round($ivi, 2);
         }
 
+        // Product.prezzoCodice = netto → su B2C/IVA inclusa si rimonta il lordo.
         $stored = $this->floatOrNull($product->get('prezzoCodice'));
 
         if ($stored !== null && $stored > 0) {
-            if ($pricesTaxInclusive) {
-                return round($stored, 2);
-            }
-
             return round($stored * (1 + $aliquotaPercent / 100), 2);
         }
 
@@ -722,7 +739,7 @@ class QuotePricingCalculator
 
         $aliquota = $this->resolveAliquotaIva($quote);
         $taxInclusive = $this->isQuotePricesTaxInclusive($quote);
-        $itemList = $quote->get('itemList');
+        $itemList = $this->pricingItems($quote);
 
         $patch = [
             'grandTotalAmount' => round($importoLordo, 2),
@@ -800,7 +817,7 @@ class QuotePricingCalculator
             }
         }
 
-        $itemList = $quote->get('itemList');
+        $itemList = $this->pricingItems($quote);
 
         if (is_array($itemList) && $itemList !== []) {
             $lineTotals = $this->sumTotalsFromItemList(
@@ -886,9 +903,7 @@ class QuotePricingCalculator
 
         $sum = $this->resolveShippingCostNet($quote);
 
-        if ($this->resolveTassoZero($quote)) {
-            $sum = max($sum, self::TASSO_ZERO_COSTI_NET);
-        }
+
 
         if ($this->shouldIncludeAccessoriesInCostiAggiuntivi($quote)) {
             $sum += $this->sumAccessoryPrezzoCodiceNetFromItems($quote);
@@ -1263,8 +1278,11 @@ class QuotePricingCalculator
         );
         $bookTaxInclusive = $priceBook && (bool) $priceBook->get('isTaxInclusive');
 
+        // An explicit net/gross catalog pair is independent of sale VAT.
+        if ($net !== null && $net > 0 && $ivi !== null && $ivi > 0) return round($net,2);
+
         if ($ivi !== null && $ivi > 0) {
-            return round($ivi / (1 + $aliquotaPercent / 100), 2);
+            return round($ivi / (1 + ($this->floatOrNull($productPrice->get('aliquotaIva')) ?? $aliquotaPercent) / 100), 2);
         }
 
         if ($net !== null && $net > 0) {
@@ -1400,7 +1418,7 @@ class QuotePricingCalculator
 
     private function sumPrezzoCodiceFromItems(Entity $entity): float
     {
-        $itemList = $entity->get('itemList');
+        $itemList = $this->pricingItems($entity);
 
         if (!is_array($itemList)) {
             return 0.0;
@@ -1420,126 +1438,63 @@ class QuotePricingCalculator
         return $sum;
     }
 
+    private function pricingItems(Entity $entity): mixed
+    {
+        $items=$entity->get('itemList');
+        if ($items!==null || $entity->getEntityType()!=='Quote' || !$entity->getId()) return $items;
+        $items=[];
+        foreach ($this->entityManager->getRDBRepository('QuoteItem')->where(['quoteId'=>$entity->getId()])->find() as $line) $items[]=$line->getValueMap();
+        // Preserve explicitly stored historical/header overrides when saved rows disagree.
+        $storedGross=$this->floatOrNull($entity->get('totalPrezzoCodice'));
+        if ($storedGross!==null && $storedGross>0 && $items) {
+            $rowGross=0;foreach ($items as $item) $rowGross+=$this->itemCodeAmounts($entity,$item)['gross']*(float)($this->itemValue($item,'quantity') ?? 1);
+            if (abs($rowGross-$storedGross)>0.03) return null;
+        }
+        return $items;
+    }
+
+    private function itemCodeAmounts(Entity $entity, mixed $item): array
+    {
+        $saleVat=$this->resolveAliquotaIva($entity);
+        $inclusive=$entity->getEntityType()==='Quote' && $this->isQuotePricesTaxInclusive($entity);
+        $productId=$this->itemValue($item,'productId');
+        $product=$productId ? $this->entityManager->getEntityById('Product',$productId) : null;
+        $price=$product && $entity->getEntityType()==='Quote' ? $this->findActiveProductPrice($product,$entity) : null;
+        $net=$product ? $this->resolveProductPrezzoCodiceNet($product,$saleVat,$price,$inclusive) : null;
+        $gross=$product ? $this->resolveProductPrezzoCodiceIvaInclusa($product,$saleVat,$price,$inclusive) : null;
+        $line=$this->floatOrNull($this->itemValue($item,'prezzoCodice'));
+        if ($line===null || $line<=0) return ['net'=>$net ?? 0,'gross'=>$gross ?? 0];
+        if ($net!==null && $net>0 && $gross!==null && $gross>0) {
+            // Recognize old net values left in inclusive quote rows, without applying VAT twice.
+            if ($inclusive && (abs($line-$net)<0.02 || abs($line-$gross)<0.02)) return ['net'=>$net,'gross'=>$gross];
+            $factor=$gross/$net;
+            return $inclusive ? ['net'=>round($line/$factor,2),'gross'=>$line] : ['net'=>$line,'gross'=>round($line*$factor,2)];
+        }
+        $factor=1+$saleVat/100;
+        return $inclusive ? ['net'=>round($line/$factor,2),'gross'=>$line] : ['net'=>$line,'gross'=>round($line*$factor,2)];
+    }
+
     private function sumPrezzoCodiceIvaInclusaFromItems(Entity $entity): float
     {
-        $itemList = $entity->get('itemList');
-
-        if (!is_array($itemList) || $itemList === []) {
-            return 0.0;
-        }
-
-        $aliquota = $this->resolveAliquotaIva($entity);
-        $taxInclusive = $entity->getEntityType() === 'Quote' && $this->isQuotePricesTaxInclusive($entity);
-        $sum = 0.0;
-
-        foreach ($itemList as $item) {
-            $qty = (float) ($this->itemValue($item, 'quantity') ?? 1);
-
-            if ($qty <= 0) {
-                continue;
-            }
-
-            $lineCodice = $this->floatOrNull($this->itemValue($item, 'prezzoCodice'));
-
-            if ($lineCodice !== null && $lineCodice > 0) {
-                if ($entity->getEntityType() === 'Quote' && $this->isQuotePricesTaxInclusive($entity)) {
-                    $sum += $lineCodice * $qty;
-                } else {
-                    $sum += round($lineCodice * (1 + $aliquota / 100), 2) * $qty;
-                }
-
-                continue;
-            }
-
-            $productId = $this->itemValue($item, 'productId');
-
-            if ($productId) {
-                $product = $this->entityManager->getEntityById('Product', $productId);
-
-                if ($product) {
-                    $productPrice = $entity->getEntityType() === 'Quote'
-                        ? $this->findActiveProductPrice($product, $entity)
-                        : null;
-                    $ivi = $this->resolveProductPrezzoCodiceIvaInclusa(
-                        $product,
-                        $aliquota,
-                        $productPrice,
-                        $taxInclusive
-                    );
-
-                    if ($ivi !== null && $ivi > 0) {
-                        $sum += $ivi * $qty;
-
-                        continue;
-                    }
-                }
-            }
-        }
-
-        return $sum;
+        $sum=0;foreach ($this->pricingItems($entity) ?? [] as $item) {
+            $qty=(float)($this->itemValue($item,'quantity') ?? 1);
+            if ($qty>0) $sum+=$this->itemCodeAmounts($entity,$item)['gross']*$qty;
+        }return $sum;
     }
 
     private function sumPrezzoCodiceNetFromItems(Entity $entity): float
     {
-        $itemList = $entity->get('itemList');
-
-        if (!is_array($itemList) || $itemList === []) {
-            return 0.0;
-        }
-
-        $aliquota = $this->resolveAliquotaIva($entity);
-        $taxInclusive = $entity->getEntityType() === 'Quote' && $this->isQuotePricesTaxInclusive($entity);
-        $sum = 0.0;
-
-        foreach ($itemList as $item) {
-            $qty = (float) ($this->itemValue($item, 'quantity') ?? 1);
-
-            if ($qty <= 0) {
-                continue;
-            }
-
-            $lineCodice = $this->floatOrNull($this->itemValue($item, 'prezzoCodice'));
-
-            if ($lineCodice !== null && $lineCodice > 0) {
-                if ($taxInclusive) {
-                    $sum += round($lineCodice / (1 + $aliquota / 100), 2) * $qty;
-                } else {
-                    $sum += $lineCodice * $qty;
-                }
-
-                continue;
-            }
-
-            $productId = $this->itemValue($item, 'productId');
-
-            if (!$productId) {
-                continue;
-            }
-
-            $product = $this->entityManager->getEntityById('Product', $productId);
-
-            if (!$product) {
-                continue;
-            }
-
-            $productPrice = $entity->getEntityType() === 'Quote'
-                ? $this->findActiveProductPrice($product, $entity)
-                : null;
-            $net = $this->resolveProductPrezzoCodiceNet($product, $aliquota, $productPrice, $taxInclusive);
-
-            if ($net !== null && $net > 0) {
-                $sum += $net * $qty;
-            }
-        }
-
-        return $sum;
+        $sum=0;foreach ($this->pricingItems($entity) ?? [] as $item) {
+            $qty=(float)($this->itemValue($item,'quantity') ?? 1);
+            if ($qty>0) $sum+=$this->itemCodeAmounts($entity,$item)['net']*$qty;
+        }return $sum;
     }
 
     private function sumPrezzoCodiceNetFromProductsOnItems(
         Entity $entity,
         ?bool $accessoriesOnly = null
     ): float {
-        $itemList = $entity->get('itemList');
+        $itemList = $this->pricingItems($entity);
 
         if (!is_array($itemList)) {
             return 0.0;
@@ -1589,7 +1544,7 @@ class QuotePricingCalculator
 
     private function sumPrezzoCodiceIvaInclusaFromProductsOnItems(Entity $entity): float
     {
-        $itemList = $entity->get('itemList');
+        $itemList = $this->pricingItems($entity);
 
         if (!is_array($itemList)) {
             return 0.0;
@@ -1629,7 +1584,7 @@ class QuotePricingCalculator
 
     private function sumListinoNetFromProductsOnItems(Entity $entity): float
     {
-        $itemList = $entity->get('itemList');
+        $itemList = $this->pricingItems($entity);
 
         if (!is_array($itemList)) {
             return 0.0;
@@ -1663,7 +1618,7 @@ class QuotePricingCalculator
 
     private function sumListinoIvaInclusaFromProductsOnItems(Entity $entity): float
     {
-        $itemList = $entity->get('itemList');
+        $itemList = $this->pricingItems($entity);
 
         if (!is_array($itemList)) {
             return 0.0;
@@ -1713,23 +1668,13 @@ class QuotePricingCalculator
             return;
         }
 
-        $aliquota = $this->resolveAliquotaIva($quote);
-        $taxInclusive = $this->isQuotePricesTaxInclusive($quote);
-        $existingNet = $this->resolveShippingCostNet($quote);
-        $targetNet = max($existingNet, self::TASSO_ZERO_COSTI_NET);
-
-        if ($targetNet <= 0) {
-            return;
-        }
-
-        $newValue = $taxInclusive
-            ? round($targetNet * (1 + $aliquota / 100), 2)
-            : round($targetNet, 2);
-
-        $current = $this->floatOrNull($quote->get('shippingCost')) ?? 0.0;
-
-        if (abs($current - $newValue) > 0.02) {
-            $quote->set('shippingCost', $newValue);
+        // Manual edits, including zero, are intentional and must survive recalculation.
+        $current = $this->floatOrNull($quote->get('shippingCost'));
+        if (!$quote->isNew() && $quote->isAttributeChanged('shippingCost')) return;
+        $inclusive = $this->isQuotePricesTaxInclusive($quote);
+        $legacyDefault = round(self::TASSO_ZERO_COSTI_NET * (1 + $this->resolveAliquotaIva($quote) / 100), 2);
+        if ($current === null || ($current == 0 && ($quote->isNew() || $quote->isAttributeChanged('tassoZero')))) {
+            $quote->set('shippingCost', $inclusive ? 300.0 : self::TASSO_ZERO_COSTI_NET);
         }
     }
 
@@ -1742,9 +1687,10 @@ class QuotePricingCalculator
         }
 
         if ($quote->getEntityType() === 'Quote' && $this->isQuotePricesTaxInclusive($quote)) {
-            $aliquota = $this->resolveAliquotaIva($quote);
+            // Tasso zero has its own agreed gross/net pair: 300 / 250, independent of product VAT.
+            $factor = $this->resolveTassoZero($quote) ? 1.2 : (1 + $this->resolveAliquotaIva($quote) / 100);
 
-            return round($cost / (1 + $aliquota / 100), 2);
+            return round($cost / $factor, 2);
         }
 
         return $cost;
