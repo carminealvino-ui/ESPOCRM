@@ -1,0 +1,14 @@
+{
+    "beforeLinkHookClassNameList": [
+        "__APPEND__",
+        "Espo\\Custom\\Classes\\RecordHooks\\InvitoMembership"
+    ],
+    "beforeUnlinkHookClassNameList": [
+        "__APPEND__",
+        "Espo\\Custom\\Classes\\RecordHooks\\InvitoUnlink"
+    ],
+    "earlyBeforeUpdateHookClassNameList": [
+        "__APPEND__",
+        "Espo\\Custom\\Hooks\\Quote\\RequireCancellationReason"
+    ]
+}
