@@ -18,6 +18,7 @@ class ArielGiftItems
     {
         if ($quote->getEntityType() !== 'Quote' || $quote->get('productBrandId') !== '69c30625cca809977') return;
         $items = $quote->get('itemList');
+        $explicitEnable = $quote->isAttributeChanged('tassoZero') && (bool) $quote->get('tassoZero');
         if (!is_array($items)) {
             $items = [];
             if ($quote->getId()) {
@@ -40,7 +41,9 @@ class ArielGiftItems
             }
             $items[$index] = $item;
         }
-        if ($quote->get('tassoZero') && !$has) {
+        // La spunta non obbliga a mantenere la riga: una cancellazione resta valida.
+        // L'inserimento automatico avviene solo all'attivazione esplicita o sul nuovo contratto.
+        if ($quote->get('tassoZero') && !$has && ($explicitEnable || $quote->isNew())) {
             if (!$financing) throw new \RuntimeException('Articolo finanziamento tasso zero non configurato.');
             $items[] = (object) [
                 'productId' => $financing->getId(), 'name' => $financing->get('name'),
