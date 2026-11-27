@@ -17,6 +17,8 @@ use Espo\ORM\EntityManager;
 class CrmKpiService
 {
     private const ID_CHUNK_SIZE = 500;
+    private ?User $appointmentUser = null;
+    private ?array $appointmentMetricsCache = null;
 
     /** @var array<string, mixed>|null */
     private ?array $periodPipelineCache = null;
@@ -28,6 +30,7 @@ class CrmKpiService
         'Annullato Azienda',
         'Annullato Call Center',
         'Appuntamento non in agenda',
+        'Cliente Assente',
     ];
 
     /** @var string[] */
@@ -54,6 +57,7 @@ class CrmKpiService
     public function __construct(
         private EntityManager $entityManager,
         private AclManager $aclManager,
+        private AppointmentDashboard $appointmentDashboard,
     ) {}
 
     public function getSummary(
@@ -340,6 +344,8 @@ class CrmKpiService
     private function buildSummary(User $user, string $period, ?string $productBrandId, ?string $dateFrom=null, ?string $dateTo=null): object
     {
         $this->periodPipelineCache = null;
+        $this->appointmentUser = $user;
+        $this->appointmentMetricsCache = null;
 
         $period = DateRange::normalizePeriod($period);
         [$from, $to] = DateRange::resolve($period, $dateFrom, $dateTo);
@@ -411,29 +417,25 @@ class CrmKpiService
         return $brand ? (string) $brand->get('name') : null;
     }
 
+    private function appointmentMetrics(KpiContext $ctx): array
+    {
+        if ($this->appointmentMetricsCache !== null) return $this->appointmentMetricsCache;
+        if (!$this->appointmentUser) throw new \LogicException('Utente KPI non impostato.');
+        $summary = $this->appointmentDashboard->summary(
+            $this->appointmentUser, $ctx->productBrandId,
+            $ctx->from === null ? 'totals' : 'custom', $ctx->from, $ctx->to
+        );
+        return $this->appointmentMetricsCache = $summary->cardMetrics;
+    }
+
     private function getAppuntamentiTile(KpiContext $ctx): object
     {
-        // kpi-periodo-andwhere-v1:
-        // Totali = SOLO nel periodo dashlet (mese/trimestre/…), esclusi Pianificati e Rifissati.
-        // Non usare array_merge su WHERE con chiavi 'OR': cancella il filtro date.
-        $totali = $this->countAppuntamentiTotali($ctx);
-        // Lordi = Totali - Annullati
-        $lordi = $this->countAppuntamentiLordi($ctx);
-        $annullati = max($totali - $lordi, 0);
-        $ingestibili = min($this->countAppuntamentiIngestibili($ctx), $lordi);
-        // Netti = Lordi - Ingestibili
-        $netti = max($lordi - $ingestibili, 0);
-
-        return (object) [
-            'totali' => $totali,
-            'annullatiCallCenter' => (int) $this->entityManager->getRDBRepository('Appuntamento')->where($this->combineWhere(
-                $ctx->appuntamentoWhere(), $this->notPianificatoWhere(), $this->notRifissatoWhere(), ['esito' => 'Annullato Call Center']
-            ))->count(),
-            'annullati' => $annullati,
-            'lordi' => $lordi,
-            'ingestibili' => $ingestibili,
-            'netti' => $netti,
-        ];
+        $metrics = $this->appointmentMetrics($ctx);
+        $tile = new \stdClass();
+        foreach (['totali', 'annullatiCallCenter', 'annullati', 'lordi', 'ingestibili', 'netti'] as $key) {
+            $tile->$key = $metrics[$key]['count'];
+        }
+        return $tile;
     }
 
     private function getOpportunitaTile(KpiContext $ctx, int $nettiAppuntamenti): object
@@ -579,12 +581,8 @@ class CrmKpiService
      */
     private function appuntamentiBaseWhere(KpiContext $ctx): array
     {
-        return $this->combineWhere(
-            $ctx->appuntamentoWhere(),
-            $this->notPianificatoWhere(),
-            $this->notRifissatoWhere(),
-            ['OR' => [['esito!=' => 'Annullato Call Center'], ['esito' => null]]]
-        );
+        // Stessa popolazione del KPI Appuntamenti, comprese catene rifissate e permessi.
+        return ['id' => array_column($this->appointmentMetrics($ctx)['totali']['records'], 'id')];
     }
 
     /**
@@ -648,7 +646,7 @@ class CrmKpiService
             'AND' => [
                 [
                     'OR' => [
-                        ['sottostato!=' => 'Annullato'],
+                        ['sottostato!=' => ['Annullato', 'Non Ricevuto']],
                         ['sottostato' => null],
                         ['sottostato' => ''],
                     ],
@@ -1413,7 +1411,9 @@ class CrmKpiService
             ->where($ctx->appuntamentoWhere())
             ->find();
 
+        $included = array_fill_keys(array_column($this->appointmentMetrics($ctx)['totali']['records'], 'id'), true);
         foreach ($collection as $appuntamento) {
+            if (!isset($included[$appuntamento->getId()])) continue;
             $date = $this->resolveAppuntamentoDate($appuntamento);
 
             if (!$date || !$this->isDateInPeriod($date, $ctx)) {
@@ -1694,7 +1694,7 @@ class CrmKpiService
     {
         $sottostato = $appuntamento->get('sottostato');
 
-        if ($sottostato === 'Annullato') {
+        if (in_array($sottostato, ['Annullato', 'Non Ricevuto'], true)) {
             return false;
         }
 
