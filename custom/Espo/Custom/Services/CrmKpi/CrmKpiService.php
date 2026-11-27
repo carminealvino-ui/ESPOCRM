@@ -8,6 +8,8 @@ use Espo\Custom\Tools\CrmKpi\FunnelBuilder;
 use Espo\Custom\Tools\CrmKpi\KpiContext;
 use Espo\Custom\Tools\CrmKpi\WeekOfMonth;
 use Espo\Custom\Tools\CrmKpi\YieldBuilder;
+use Espo\Core\AclManager;
+use Espo\Core\Acl\Table;
 use Espo\Entities\User;
 use Espo\ORM\Entity;
 use Espo\ORM\EntityManager;
@@ -51,15 +53,20 @@ class CrmKpiService
 
     public function __construct(
         private EntityManager $entityManager,
+        private AclManager $aclManager,
     ) {}
 
     public function getSummary(
         User $user,
         string $period = 'currentMonth',
-        ?string $productBrandId = null
+        ?string $productBrandId = null,
+        ?string $dateFrom = null,
+        ?string $dateTo = null
     ): object {
         try {
-            return $this->buildSummary($user, $period, $productBrandId);
+            return $this->buildSummary($user, $period, $productBrandId, $dateFrom, $dateTo);
+        } catch (\Espo\Core\Exceptions\BadRequest $e) {
+            throw $e;
         } catch (\Throwable $e) {
             throw new \RuntimeException(
                 'CrmKpi getSummary [' . $period . ']: ' . $e->getMessage(),
@@ -69,12 +76,273 @@ class CrmKpiService
         }
     }
 
-    private function buildSummary(User $user, string $period, ?string $productBrandId): object
+    /**
+     * Drill-down del KPI. Usa gli stessi filtri e gli stessi predicati dei riquadri.
+     * Restituisce un'anteprima limitata, senza alterare il riepilogo esistente.
+     */
+    public function getAnalysis(
+        User $user,
+        string $period,
+        ?string $productBrandId,
+        string $analysisType,
+        string $metric = 'totali',
+        ?string $sliceKind = null,
+        int $sliceIndex = 0,
+        ?string $dateFrom = null,
+        ?string $dateTo = null
+    ): object {
+        $allowed = [
+            'appuntamenti' => ['totali', 'annullati', 'lordi', 'ingestibili', 'netti'],
+            'opportunita' => ['totali', 'perse', 'pending', 'concluse'],
+            'contratti' => ['totali', 'recessi', 'lordi', 'finanziamentiRifiutati', 'sospesi', 'netti'],
+            'valoreProduzione' => ['totali', 'recessi', 'lordi', 'finanziamentiRifiutati', 'sospesi', 'netti'],
+            'provvigioni' => ['totali', 'recessi', 'lordi', 'finanziamentiRifiutati', 'sospesi', 'netti'],
+        ];
+
+        if (!isset($allowed[$analysisType]) || !in_array($metric, $allowed[$analysisType], true)) {
+            throw new \InvalidArgumentException('Tipologia o metrica KPI non valida.');
+        }
+        if ($sliceKind !== null && (!in_array($sliceKind, ['weekday', 'week'], true)
+            || $sliceIndex < 1 || $sliceIndex > 53
+            || !in_array($analysisType, ['appuntamenti', 'contratti'], true)
+            || !in_array($metric, $analysisType === 'contratti' ? ['totali', 'netti'] : ['totali', 'lordi', 'netti'], true))) {
+            throw new \InvalidArgumentException('Selezione resa KPI non valida.');
+        }
+
+        $summary = $this->getSummary($user, $period, $productBrandId, $dateFrom, $dateTo);
+        $ctx = new KpiContext($summary->from, $summary->to, $this->normalizeBrandId($productBrandId));
+        $records = [];
+        $entityType = 'Quote';
+        $note = null;
+
+        if ($analysisType === 'appuntamenti') {
+            $entityType = 'Appuntamento';
+            $base = $this->analysisEntities('Appuntamento', $this->appuntamentiBaseWhere($ctx));
+            $lordi = $this->analysisEntities('Appuntamento', $this->combineWhere(
+                $this->appuntamentiBaseWhere($ctx), $this->notAnnullatoWhere()
+            ));
+            $netti = $this->analysisEntities('Appuntamento', $this->combineWhere(
+                $this->appuntamentiBaseWhere($ctx), $this->notAnnullatoWhere(), ['status!=' => 'Ingestibile']
+            ));
+            $records = match ($metric) {
+                'annullati' => $this->analysisDifference($base, $lordi),
+                'lordi' => $lordi,
+                'ingestibili' => $this->analysisDifference($lordi, $netti),
+                'netti' => $netti,
+                default => $base,
+            };
+        } elseif ($analysisType === 'opportunita') {
+            $entityType = 'Opportunity';
+            $appuntamentoIds = $this->getNetAppuntamentoIds($ctx);
+            $where = ['appuntamentoId' => $metric === 'pending'
+                ? $this->getPendingAppuntamentoIds($appuntamentoIds)
+                : $appuntamentoIds];
+            if ($ctx->productBrandId) {
+                $where['productBrandId'] = $ctx->productBrandId;
+            }
+            if ($metric === 'perse') {
+                $where['stage'] = self::STAGE_LOST;
+            } elseif ($metric === 'concluse') {
+                $where['stage'] = self::STAGE_WON;
+            }
+            $records = $appuntamentoIds === [] || ($metric === 'pending' && $where['appuntamentoId'] === [])
+                ? [] : $this->analysisEntities('Opportunity', $where);
+            if ($metric === 'totali') {
+                $note = 'Il KPI usa gli appuntamenti netti come base. Alcuni non hanno opportunità collegate; altri ne hanno più di una.';
+            } elseif ($metric === 'pending') {
+                $note = 'Pending nel KPI deriva dal sottostato dell’appuntamento collegato.';
+            }
+        } else {
+            $flags = match ($metric) {
+                'recessi' => [false, false, false, true, false, false],
+                'lordi' => [false, true, false, false, false, false],
+                'finanziamentiRifiutati' => [false, true, true, false, false, false],
+                'sospesi' => [false, true, false, false, true, false],
+                'netti' => [true, true, false, false, false, true],
+                default => [false, false, false, false, false, false],
+            };
+            $records = $this->filterQuotesForTile($ctx, ...$flags);
+        }
+
+        $metricValue = $summary->tiles->{$analysisType}->{$metric};
+        $sliceLabel = null;
+        if ($sliceKind !== null) {
+            $columnIndex = $analysisType === 'appuntamenti'
+                ? ['totali' => 0, 'lordi' => 1, 'netti' => 2][$metric]
+                : ['totali' => 3, 'netti' => 4][$metric];
+            $rows = $sliceKind === 'weekday' ? $summary->yieldsByWeekday : $summary->yieldsByWeek;
+            if (!isset($rows[$sliceIndex - 1], $rows[$sliceIndex - 1]->cells[$columnIndex])) {
+                throw new \InvalidArgumentException('Riga resa KPI non valida.');
+            }
+            $sliceLabel = (string) $rows[$sliceIndex - 1]->label;
+            $metricValue = (int) $rows[$sliceIndex - 1]->cells[$columnIndex]->value;
+            if ($analysisType === 'contratti') {
+                $records = $this->analysisEntities('Quote', $ctx->quoteWhere());
+                if ($metric === 'netti') {
+                    $opportunityIds = array_values(array_filter(array_map(
+                        fn (Entity $quote) => $quote->get('opportunitaId'), $records
+                    )));
+                    $rejectedMap = $this->loadOpportunityFinancingRejectedMap($opportunityIds);
+                    $records = array_values(array_filter($records,
+                        fn (Entity $quote) => $this->isQuoteNetto($quote, $rejectedMap)));
+                }
+            }
+            $weeks = $sliceKind === 'week' ? WeekOfMonth::validWeeksForRange($ctx->from, $ctx->to) : [];
+            $records = array_values(array_filter($records, function (Entity $record) use ($analysisType, $sliceKind, $sliceIndex, $weeks): bool {
+                $date = $analysisType === 'appuntamenti'
+                    ? $this->resolveAppuntamentoDate($record)
+                    : $record->get('dateQuoted');
+                if (!$date) return false;
+                $date = substr((string) $date, 0, 10);
+                if ($sliceKind === 'weekday') {
+                    return (int) (new \DateTimeImmutable($date))->format('N') === $sliceIndex;
+                }
+                return isset($weeks[$sliceIndex])
+                    && $date >= $weeks[$sliceIndex]['start'] && $date <= $weeks[$sliceIndex]['end'];
+            }));
+        }
+
+        $records = array_values(array_filter(
+            $records,
+            fn (Entity $record) => $this->aclManager->check($user, $record, Table::ACTION_READ)
+        ));
+        $dateField = match ($entityType) {
+            'Appuntamento' => 'dataAppuntamento',
+            'Opportunity' => 'dataOpportunit',
+            default => 'dateQuoted',
+        };
+        usort($records, static function (Entity $left, Entity $right) use ($dateField, $entityType): int {
+            $leftDate = (string) ($left->get($dateField) ?? '');
+            $rightDate = (string) ($right->get($dateField) ?? '');
+            if ($entityType === 'Appuntamento') {
+                $leftDate = $leftDate ?: (string) ($left->get('dateStart') ?? '');
+                $rightDate = $rightDate ?: (string) ($right->get('dateStart') ?? '');
+            }
+            $comparison = strcmp($rightDate, $leftDate);
+            if ($comparison !== 0) {
+                return $comparison;
+            }
+            $comparison = strcmp(
+                (string) ($right->get('createdAt') ?? ''),
+                (string) ($left->get('createdAt') ?? '')
+            );
+            return $comparison !== 0
+                ? $comparison
+                : strcmp((string) $right->getId(), (string) $left->getId());
+        });
+        $totalRecords = count($records);
+        $preview = [];
+        $statusField = match ($entityType) {
+            'Appuntamento' => 'status',
+            'Opportunity' => 'stage',
+            default => 'statoContratto',
+        };
+        foreach (array_slice($records, 0, 50) as $record) {
+            $dateValue = $record->get($dateField);
+            if ($entityType === 'Appuntamento' && !$dateValue
+                && $this->aclManager->checkField($user, $entityType, 'dateStart', Table::ACTION_READ)) {
+                $dateValue = $record->get('dateStart');
+            }
+            $row = [
+                'id' => $record->getId(),
+                'name' => $this->aclManager->checkField($user, $entityType, 'name', Table::ACTION_READ)
+                    ? (string) ($record->get('name') ?? $record->getId()) : (string) $record->getId(),
+                'date' => $this->aclManager->checkField($user, $entityType, $dateField, Table::ACTION_READ)
+                    ? (string) ($dateValue ?? '') : '',
+                'status' => $this->aclManager->checkField($user, $entityType, $statusField, Table::ACTION_READ)
+                    ? (string) ($record->get($statusField) ?? '') : '',
+            ];
+            if ($entityType === 'Quote') {
+                $canReadAmount = $analysisType === 'provvigioni'
+                    ? $this->aclManager->check($user, 'Provvigione', Table::ACTION_READ)
+                    : $this->aclManager->checkField($user, 'Quote', 'importoContratto', Table::ACTION_READ);
+                $row['amount'] = $canReadAmount
+                    ? ($analysisType === 'provvigioni'
+                        ? round($this->resolveProvvigioniAmountForQuote($record), 2)
+                        : round($this->analysisQuoteAmount($record), 2))
+                    : null;
+            }
+            $extraFields = $entityType === 'Quote'
+                ? ['numeroContratto', 'assignedUserName', 'productBrandName', 'statoFinanziamento', 'dataInstallazione']
+                : ($entityType === 'Appuntamento'
+                    ? ['assignedUserName', 'productBrandName', 'esito', 'sottostato']
+                    : ['assignedUserName', 'productBrandName', 'appuntamentoName']);
+            foreach ($extraFields as $field) {
+                $aclField = match ($field) {
+                    'assignedUserName' => 'assignedUser',
+                    'productBrandName' => 'productBrand',
+                    'appuntamentoName' => 'appuntamento',
+                    default => $field,
+                };
+                $row[$field] = $this->aclManager->checkField($user, $entityType, $aclField, Table::ACTION_READ)
+                    ? (string) ($record->get($field) ?? '') : '';
+                if ($field === 'numeroContratto' && $row[$field] === ''
+                    && $this->aclManager->checkField($user, $entityType, 'numberA', Table::ACTION_READ)) {
+                    $row[$field] = (string) ($record->get('numberA') ?? '');
+                }
+            }
+            if ($entityType === 'Quote') {
+                $row['commission'] = $this->aclManager->check($user, 'Provvigione', Table::ACTION_READ)
+                    ? round($this->resolveProvvigioniAmountForQuote($record), 2) : null;
+            }
+            $preview[] = $row;
+        }
+
+        return (object) [
+            'analysisType' => $analysisType,
+            'metric' => $metric,
+            'entityType' => $entityType,
+            'period' => $summary->period,
+            'from' => $summary->from,
+            'to' => $summary->to,
+            'productBrandName' => $summary->productBrandName,
+            'tile' => $summary->tiles->{$analysisType},
+            'metricValue' => $metricValue,
+            'sliceKind' => $sliceKind,
+            'sliceLabel' => $sliceLabel,
+            'totalRecords' => $totalRecords,
+            'records' => $preview,
+            'note' => $note,
+        ];
+    }
+
+    /** @return Entity[] */
+    private function analysisEntities(string $entityType, array $where): array
+    {
+        $result = [];
+        foreach ($this->entityManager->getRDBRepository($entityType)->where($where)->find() as $entity) {
+            $result[] = $entity;
+        }
+        return $result;
+    }
+
+    /** @param Entity[] $all @param Entity[] $exclude @return Entity[] */
+    private function analysisDifference(array $all, array $exclude): array
+    {
+        $excludeIds = [];
+        foreach ($exclude as $entity) {
+            $excludeIds[$entity->getId()] = true;
+        }
+        return array_values(array_filter($all, fn (Entity $entity) => !isset($excludeIds[$entity->getId()])));
+    }
+
+    private function analysisQuoteAmount(Entity $quote): float
+    {
+        foreach (['importoContratto', 'amount', 'grandTotalAmount'] as $attribute) {
+            $value = $quote->get($attribute);
+            if ($value !== null && $value !== '' && (float) $value !== 0.0) {
+                return (float) $value;
+            }
+        }
+        return 0.0;
+    }
+
+    private function buildSummary(User $user, string $period, ?string $productBrandId, ?string $dateFrom=null, ?string $dateTo=null): object
     {
         $this->periodPipelineCache = null;
 
         $period = DateRange::normalizePeriod($period);
-        [$from, $to] = DateRange::resolve($period);
+        [$from, $to] = DateRange::resolve($period, $dateFrom, $dateTo);
         $ctx = new KpiContext($from, $to, $this->normalizeBrandId($productBrandId));
 
         $appuntamenti = $this->getAppuntamentiTile($ctx);
@@ -110,6 +378,21 @@ class CrmKpiService
         ];
     }
 
+    /** Shared contract classification for the commission dashboard; no writes. */
+    public function commissionDashboardQuotes(User $user, KpiContext $ctx): array
+    {
+        $result = [];
+        foreach ($this->filterQuotesForTile($ctx) as $q) {
+            if (!$this->aclManager->check($user, $q, Table::ACTION_READ)) continue;
+            $bucket = $this->isQuoteRecesso($q) ? 'recessi'
+                : ($this->isQuoteFinancingRejected($q) ? 'finanziamentiRifiutati'
+                : ($this->isQuoteSospeso($q) ? 'sospesi' : 'netti'));
+            $result[] = ['entity' => $q, 'bucket' => $bucket,
+                'amount' => $this->resolveProvvigioniAmountForQuote($q)];
+        }
+        return $result;
+    }
+
     private function normalizeBrandId(?string $productBrandId): ?string
     {
         $productBrandId = trim((string) $productBrandId);
@@ -143,6 +426,9 @@ class CrmKpiService
 
         return (object) [
             'totali' => $totali,
+            'annullatiCallCenter' => (int) $this->entityManager->getRDBRepository('Appuntamento')->where($this->combineWhere(
+                $ctx->appuntamentoWhere(), $this->notPianificatoWhere(), $this->notRifissatoWhere(), ['esito' => 'Annullato Call Center']
+            ))->count(),
             'annullati' => $annullati,
             'lordi' => $lordi,
             'ingestibili' => $ingestibili,
@@ -296,7 +582,8 @@ class CrmKpiService
         return $this->combineWhere(
             $ctx->appuntamentoWhere(),
             $this->notPianificatoWhere(),
-            $this->notRifissatoWhere()
+            $this->notRifissatoWhere(),
+            ['OR' => [['esito!=' => 'Annullato Call Center'], ['esito' => null]]]
         );
     }
 
@@ -1139,6 +1426,7 @@ class CrmKpiService
             if (
                 !$this->isAppuntamentoPianificato($appuntamento)
                 && !$this->isAppuntamentoRifissato($appuntamento)
+                && $appuntamento->get('esito') !== 'Annullato Call Center'
             ) {
                 $weekdayBuckets[$weekday]['appuntamentiTotali']++;
             }
@@ -1155,6 +1443,7 @@ class CrmKpiService
                 if (
                     !$this->isAppuntamentoPianificato($appuntamento)
                     && !$this->isAppuntamentoRifissato($appuntamento)
+                && $appuntamento->get('esito') !== 'Annullato Call Center'
                 ) {
                     $weekBuckets[$weekIndex]['appuntamentiTotali']++;
                 }

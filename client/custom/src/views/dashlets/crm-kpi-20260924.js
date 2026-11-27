@@ -698,7 +698,7 @@ define('custom:views/dashlets/crm-kpi-20260924', ['views/dashlets/abstract/base'
                 }
 
                 return {
-                    label: def.label,
+                    label: def.key === 'totali' ? 'Totali (esclusi call center: ' + this.formatNumber(Number(source.annullatiCallCenter || 0)) + ')' : def.label,
                     value: value,
                 };
             });

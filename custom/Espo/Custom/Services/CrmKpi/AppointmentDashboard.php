@@ -94,8 +94,13 @@ class AppointmentDashboard
     /** Same funnel exclusions as CRM KPI; Planned and Rifissato are separate. */
     public static function aggregate(array $rows): array
     {
-        $metrics=array_fill_keys(['agenda','totali','lordi','netti','conclusi','annullati','ingestibili','pianificati','rifissati','svolti','senzaData','senzaArea'],['count'=>0,'records'=>[]]);
+        $metrics=array_fill_keys(['annullatiCallCenter','agenda','totali','lordi','netti','conclusi','annullati','ingestibili','pianificati','rifissati','svolti','senzaData','senzaArea'],['count'=>0,'records'=>[]]);
         foreach ($rows as $row) {
+            if (($row['esito'] ?? null) === 'Annullato Call Center') {
+                $metrics['annullatiCallCenter']['count']++;
+                $metrics['annullatiCallCenter']['records'][]=$row;
+                continue;
+            }
             $keys=['agenda'];
             if ($row['sottostato']==='Rifissato') $keys[]='rifissati';
             elseif ($row['status']==='Planned') $keys[]='pianificati';
