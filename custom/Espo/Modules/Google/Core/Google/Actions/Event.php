@@ -380,7 +380,7 @@ class Event extends Base
         if ($googleEvent->getRecurrence() && !$googleEvent->getRecurringEventId()) {
             $this->deleteRecurrentInstancesFromEspo($googleEvent->getId());
 
-            if (!$googleEvent->isPrivate() && $googleEvent->hasEnd()) {
+            if ((!$googleEvent->isPrivate() || !empty($this->syncParams['personalCalendarImport'])) && $googleEvent->hasEnd()) {
                 $this->addRecurrentEventToQueue($googleEvent->getId());
 
                 $espoEvents = $this->getGoogleCalendarRepository()->findEspoEntitiesForGoogleEvent(
@@ -412,6 +412,14 @@ class Event extends Base
             $this->syncParams['syncEntities']
         );
 
+        // Riutilizzare solo una corrispondenza esatta personale, anche se proviene da Outlook.
+        if (empty($espoEvents) && !empty($this->syncParams['personalCalendarImport']) && !$googleEvent->isDeleted()) {
+            $matches = $this->entityManager->getRDBRepository('Meeting')->where([
+                'assignedUserId' => $this->syncParams['userId'], 'privato' => true,
+                'name' => $name, 'dateStart' => $googleEvent->getStart(), 'dateEnd' => $googleEvent->getEnd(),
+            ])->find();
+            if (count($matches) === 1) $espoEvents = iterator_to_array($matches);
+        }
         if (empty($espoEvents)) {
             if (in_array($scope, $this->syncParams['syncEntities'])) {
                 $espoEvents = [$this->entityManager->getNewEntity($scope)];
@@ -436,7 +444,7 @@ class Event extends Base
 
             if (
                 $googleEvent->isDeleted() ||
-                $googleEvent->isPrivate() ||
+                ($googleEvent->isPrivate() && empty($this->syncParams['personalCalendarImport'])) ||
                 !$googleEvent->hasEnd()
             ) {
                 if (!$eventIsNew && $this->acl->check($espoEvent->getEntityType(), 'delete')) {
@@ -724,6 +732,10 @@ class Event extends Base
                 }
             }
 
+            if (!empty($this->syncParams['personalCalendarImport']) && $espoEvent->getEntityType() === 'Meeting') {
+                if (!$espoEvent->get('privato') || !$espoEvent->get('outlookSkipPush')) $isModified = true;
+                $espoEvent->set(['privato' => true, 'outlookSkipPush' => true]);
+            }
             if ($eventIsNew || $isModified) {
                 $this->entityManager->saveEntity($espoEvent, ['silent' => true]);
 

@@ -168,6 +168,7 @@ class Calendar extends Base
             '';
 
         $this->syncParams = [
+            'personalCalendarImport' => (bool) $externalAccount->get('personalCalendarImport'),
             'fetchSince' => $integrationStartDate,
             'startDate' => $startDate,
             'lastUpdatedId' => $lastSyncId,
@@ -489,6 +490,7 @@ class Calendar extends Base
         }
 
         try {
+            $externalAccount = \Espo\Custom\Services\GooglePersonalCalendar::accountFor($calendar, $externalAccount);
             $this->prepareData($calendar, $externalAccount);
 
             $direction = $this->syncParams['direction'] ?? null;
@@ -507,11 +509,10 @@ class Calendar extends Base
 
             return true;
         } catch (Exception $e) {
-            $GLOBALS['log']
-                ->error(
-                    "Google Calendar Synchronization: Error when calendar synchronization is running. ".
-                    "GoogleCalendarUser Id {$calendar->get('id')}. Message: {$e->getMessage()}"
-                );
+            $message = "Google Calendar Synchronization: Error when calendar synchronization is running. ".
+                "GoogleCalendarUser Id {$calendar->getId()}. Message: {$e->getMessage()}";
+
+            $GLOBALS['log']->error($message, ['exception' => $e]);
         }
 
         return false;
