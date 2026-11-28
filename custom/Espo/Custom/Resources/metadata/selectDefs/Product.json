@@ -1,0 +1,5 @@
+{
+    "whereItemConverterClassNameMap": {
+        "categoryId_withArielGifts": "Espo\\Custom\\Classes\\Select\\Product\\WhereItemConverters\\WithArielGifts"
+    }
+}

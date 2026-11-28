@@ -1,44 +1,26 @@
-// ========================================
-// VERSIONE: 1.1.0
-// DATA: 2026-05-26
-// FILE: custom/Espo/Custom/Resources/client/custom/src/views/modals/select-product-for-quote.js
-// ========================================
-//
-// Modale selezione prodotto su contratto: forza pulsante Crea se ACL lo consente.
-//
-/* global define */
-
 define('custom:views/modals/select-product-for-quote', ['views/modals/select-records'], function (Dep) {
-
     return Dep.extend({
-
         setup: function () {
-            this.options = this.options || {};
-            this.options.entityType = 'Product';
-            this.options.scope = 'Product';
-            this.options.createButton = true;
-
+            this.options = Object.assign({}, this.options, {scope: 'Product', entityType: 'Product', createButton: false});
+            const filters = Object.assign({}, this.options.filters || {});
+            this.contractCategory = filters.category;
+            delete filters.category;
+            this.options.filters = filters;
             Dep.prototype.setup.call(this);
-
-            if (this.createButton) {
-                return;
+        },
+        setupSearch: function () {
+            const category = this.contractCategory;
+            if (category && category.value) {
+                const getWhere = this.collection.getWhere.bind(this.collection);
+                this.collection.getWhere = function () {
+                    const selectedCategory = {type: 'inCategory', attribute: 'category', value: category.value};
+                    const productScope = category.includeArielGifts ? {
+                        type: 'withArielGifts', attribute: 'categoryId', value: category.value
+                    } : selectedCategory;
+                    return (getWhere() || []).concat([productScope]);
+                };
             }
-
-            if (!this.getAcl().check('Product', 'create')) {
-                return;
-            }
-
-            this.createButton = true;
-
-            this.addButton({
-                name: 'create',
-                position: 'right',
-                onClick: function () {
-                    this.create();
-                },
-                iconClass: 'fas fa-plus fa-sm',
-                label: 'Create',
-            });
+            Dep.prototype.setupSearch.call(this);
         },
     });
 });

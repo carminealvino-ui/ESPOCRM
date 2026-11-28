@@ -6,6 +6,30 @@ define('custom:views/quote/record/item', [
 ], function (Dep, CatalogPrices) {
 
     return Dep.extend({
+        setup: function () {
+            const createView = this.createView.bind(this);
+            this.createView = function (name, view, options, callback) {
+                if (name === 'dialog' && options && options.scope === 'Product' && this.parentModel.entityType === 'Quote') {
+                    view = 'custom:views/modals/select-product-for-quote';
+                }
+                return createView(name, view, options, callback);
+            };
+            Dep.prototype.setup.call(this);
+        },
+
+        getProductsFilters: function () {
+            const filters = Object.assign({}, Dep.prototype.getProductsFilters.call(this) || {});
+            const quote = this.parentModel;
+            if (quote && quote.entityType === 'Quote' && quote.get('productCategoryId')) {
+                filters.category = {
+                    type: 'inCategory', attribute: 'category', value: quote.get('productCategoryId'),
+                    includeArielGifts: quote.get('productBrandId') === '69c30625cca809977',
+                    data: {type: 'is', idValue: quote.get('productCategoryId'), nameValue: quote.get('productCategoryName')}
+                };
+            }
+            return filters;
+        },
+
 
         async selectProduct(product) {
             await Dep.prototype.selectProduct.call(this, product);

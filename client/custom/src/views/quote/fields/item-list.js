@@ -1,4 +1,4 @@
-// VERSIONE: 1.5.0 — prezzi listino/codice; Voce/commento opzionale
+// VERSIONE: 1.4.1 — prezzi listino/codice; niente inject DOM su righe (solo menu …)
 
 define('custom:views/quote/fields/item-list', [
     'sales:views/quote/fields/item-list',
@@ -6,6 +6,19 @@ define('custom:views/quote/fields/item-list', [
 ], function (Dep, CatalogPrices) {
 
     return Dep.extend({
+        getProductsFilters: function () {
+            const filters = Object.assign({}, Dep.prototype.getProductsFilters.call(this) || {});
+            const quote = this.model;
+            if (quote && quote.entityType === 'Quote' && quote.get('productCategoryId')) {
+                filters.category = {
+                    type: 'inCategory', attribute: 'category', value: quote.get('productCategoryId'),
+                    includeArielGifts: quote.get('productBrandId') === '69c30625cca809977',
+                    data: {type: 'is', idValue: quote.get('productCategoryId'), nameValue: quote.get('productCategoryName')}
+                };
+            }
+            return filters;
+        },
+
 
         customItemView: 'custom:views/quote/record/item',
 
@@ -17,6 +30,10 @@ define('custom:views/quote/fields/item-list', [
             this.createView = function (name, view, options, callback) {
                 options = options || {};
 
+                if (name === 'shippingCostField') {
+                    options.inlineEditDisabled = false;
+                }
+
                 if (name === 'itemList') {
                     options.itemView = 'custom:views/quote/record/item';
                 }
@@ -24,10 +41,10 @@ define('custom:views/quote/fields/item-list', [
                 var viewStr = typeof view === 'string' ? view : '';
                 var isSelectRecords = viewStr.indexOf('select-records') !== -1;
 
-                if (isSelectRecords) {
+                if (isSelectRecords || (name === 'dialog' && options.scope === 'Product')) {
                     options.entityType = 'Product';
                     options.scope = 'Product';
-                    options.createButton = true;
+                    options.createButton = false;
                     view = 'custom:views/modals/select-product-for-quote';
                 }
 
@@ -53,26 +70,7 @@ define('custom:views/quote/fields/item-list', [
 
             this.dropdownItemList = this.dropdownItemList || [];
 
-            var hasCreateProductAction = this.dropdownItemList.some(function (item) {
-                return item && item.name === 'createProductDirect';
-            });
-
-            if (!hasCreateProductAction) {
-                var addProductsIndex = this.dropdownItemList.findIndex(function (item) {
-                    return item && item.name === 'addProducts';
-                });
-
-                var menuItem = {
-                    name: 'createProductDirect',
-                    label: 'Crea prodotto',
-                };
-
-                if (addProductsIndex >= 0) {
-                    this.dropdownItemList.splice(addProductsIndex + 1, 0, menuItem);
-                } else {
-                    this.dropdownItemList.unshift(menuItem);
-                }
-            }
+            this.dropdownItemList = this.dropdownItemList.filter(function (item) { return item && item.name !== 'createProductDirect'; });
 
         },
 
@@ -163,10 +161,6 @@ define('custom:views/quote/fields/item-list', [
                     setTimeout(function () {
                         this.applyCatalogPricesToItemRow(itemView);
                     }.bind(this), 80);
-                });
-
-                this.listenTo(itemView.model, 'change:prezzoCodice', function () {
-                    this.syncItemListFromViews();
                 });
             }.bind(this));
         },
