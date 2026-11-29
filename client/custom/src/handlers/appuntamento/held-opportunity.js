@@ -17,7 +17,7 @@ define('custom:handlers/appuntamento/held-opportunity', [
             Espo.Ui.warning('Collegare il Prospect all’appuntamento prima di creare l’opportunità.');
             return false;
         }
-        const modal = await host.createView('heldIdentity-' + appointment.id, 'views/modals/edit', {
+        const modal = await host.createView('heldIdentity-' + appointment.id, 'custom:views/prospect/modals/identity-review', {
             scope: 'Prospect', id: prospectId,
             layoutName: 'identityReview',
             headerText: 'Esito appuntamento: verifica nominativo e B2C/B2B',

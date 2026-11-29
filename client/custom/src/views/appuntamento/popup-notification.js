@@ -756,7 +756,7 @@ define('custom:views/appuntamento/popup-notification', [
                 return;
             }
             this.sendAllEsitoPopupsToBackground();
-            this.createView('reviewProspectIdentity', 'views/modals/edit', {
+            this.createView('reviewProspectIdentity', 'custom:views/prospect/modals/identity-review', {
                 scope: 'Prospect', id: id,
                 layoutName: 'identityReview',
                 headerText: 'Esito appuntamento: verifica nominativo e B2C/B2B',
