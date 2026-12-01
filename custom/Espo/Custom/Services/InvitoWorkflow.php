@@ -174,7 +174,7 @@ class InvitoWorkflow
 
         if ($this->ariel->isAriel($i)) {
 
-            if (ArielInvoicePolicy::today() < ArielInvoicePolicy::calendar($i->get('meseCompetenza'))['arielDataCaricamento']) throw new BadRequest('Il caricamento Ariel Ã¨ disponibile dal giorno 5 del mese successivo.');
+            if (!$this->isDraft($i) && ArielInvoicePolicy::today() < ArielInvoicePolicy::calendar($i->get('meseCompetenza'))['arielDataCaricamento']) throw new BadRequest('Prima del giorno 5 del mese successivo si puo preparare un invito in Bozza o In verifica, senza renderlo definitivo.');
 
             $this->ariel->validateMember($i,$p);
 
