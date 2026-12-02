@@ -14,7 +14,7 @@ class ProvvigioniVisibili
   if(!is_string($id)||!$id)throw new BadRequest();
   $q=$this->em->getEntityById('Quote',$id);if(!$q)throw new NotFound();
   if(!$this->acl->checkEntity($q,'read')||!$this->acl->checkScope('Provvigione','read'))throw new Forbidden();
-  $fields=['name','baseCalcolo','importoBaseCalcolo','tassoProvvigioni','importo','importoConsolidato','statoProvvigione','modifiedAt'];
+  $fields=['name','tipo','baseCalcolo','importoBaseCalcolo','tassoProvvigioni','importo','importoConsolidato','statoProvvigione','modifiedAt'];
   foreach($fields as $field)if(!$this->acl->checkField('Provvigione',$field,'read'))throw new Forbidden();
   $query=$this->em->getQueryBuilder()->select()->from('Provvigione')->withDeleted()->where(['contrattoId'=>$id])->order('deleted','ASC')->order('createdAt','DESC')->build();
   $out=[];
@@ -27,7 +27,16 @@ class ProvvigioniVisibili
    $row['name']=preg_replace('/bonus ordine completo/i','PROVVIGIONE ORDINE COMPLETO',(string)$row['name']);
    $out[]=$row;
   }
-  return (object)['list'=>array_merge($out,$this->invoicedPlusMinus($id,$activeTypes))];
+  // Keep the latest archived snapshot for each commission type and monetary value.
+  // Distinct consolidated amounts preserve subsequent adjustments and reversals.
+  $archived=[];$visible=[];
+  foreach($out as $row){
+   if(!$row['archived']){$visible[]=$row;continue;}
+   $money=fn($v)=>$v===null?null:(int)round(100*(float)$v);
+   $key=json_encode([$row['tipo'],$money($row['importo']),$money($row['importoConsolidato'])]);
+   if(!isset($archived[$key]) || [$row['modifiedAt']??'',$row['id']] > [$archived[$key]['modifiedAt']??'',$archived[$key]['id']])$archived[$key]=$row;
+  }
+  return (object)['list'=>array_merge($visible,array_values($archived),$this->invoicedPlusMinus($id,$activeTypes))];
  }
 
  private function invoicedPlusMinus(string $contractId,array $activeTypes): array
