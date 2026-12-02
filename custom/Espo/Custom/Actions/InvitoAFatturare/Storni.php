@@ -85,7 +85,7 @@ class Storni
   return str_starts_with((string)$line->get('voceAutomatica'),'saldoDocumentale:') && str_contains((string)$line->get('description'),'[PLUSMINUS-MANUALE-INVITO]') && !$line->get('provvigioneId') && !$line->get('rigaOrigineId');
  }
  public function isPlusMinus(Entity $line): bool {
-  return $line->get('movimento')!=='Storno' && preg_match('/Plus|Minus/i',(string)$line->get('tipo'))===1;
+  return preg_match('/Plus|Minus/i',(string)$line->get('tipo'))===1;
  }
  public function bucket(Entity $line): string {
   if($this->isPlusMinus($line))return 'plusMinus';
@@ -99,8 +99,8 @@ class Storni
   foreach($this->workflow->rows($i) as $l){
    if (!$this->acl->checkEntity($l,'read')) throw new Forbidden();
    $amount=(int)round(100*(float)($l->get('importoConsolidato')??$l->get('importo')??0));$type=(string)$l->get('tipo');
-   if($l->get('movimento')==='Storno')$key='storni';
-   elseif(stripos($type,'Plus')!==false||stripos($type,'Minus')!==false)$key=$amount<0?'minus':'plus';
+   if($this->isPlusMinus($l))$key=stripos($type,'Minus')!==false?'minus':'plus';
+   elseif($l->get('movimento')==='Storno')$key='storni';
    elseif(preg_match('/^(?!.*ordine\s*completo)(Bonus|Premio|Gara)/i',$type))$key='premi';else $key='altre';
    $t[$key]+=$amount;$t['totale']+=$amount;
    $client=$this->client($l);$clientKey=$this->groupKey($l);$clientName=$client['name'];
@@ -112,9 +112,11 @@ class Storni
    $bucket=$this->bucket($l);
    if($bucket==='plusMinus'){
     $base=$l->get('importoBaseCalcolo');
-    if($base===null && $l->get('provvigioneId'))$base=$this->em->getEntityById('Provvigione',$l->get('provvigioneId'))?->get('importoBaseCalcolo');
+    if($base===null && $l->get('provvigioneId'))$base=$this->workflow->invoiceCommission($l->get('provvigioneId'))?->get('importoBaseCalcolo');
     $gross=(int)round(100*(float)($base??0));
     if(stripos((string)$l->get('tipo'),'Minus')!==false)$gross=-abs($gross);
+    else $gross=abs($gross);
+    if($l->get('movimento')==='Storno')$gross=-$gross;
     $clients[$clientKey]['plusMinusOriginalCents']+=$gross;
    }
    $clients[$clientKey][$bucket.'Count']++;
