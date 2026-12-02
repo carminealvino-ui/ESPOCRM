@@ -21,21 +21,46 @@ class Storni
  public function available(Request $r): object {
   $i=$this->invoice($r->getQueryParam('id'),'edit');
   if (!$this->acl->checkScope('InvitoAFatturareItem','create')) throw new Forbidden();
-  $s=$this->em->getPDO()->prepare("SELECT l.id FROM invito_a_fatturare_item l JOIN invito_a_fatturare i ON i.id=l.invito_id AND i.deleted=0 WHERE l.deleted=0 AND l.movimento='Addebito' AND COALESCE(l.voce_automatica,0)=0 AND l.importo_consolidato<>0 AND i.stato='Pagato' AND i.fornitore_partner_id=? AND NOT EXISTS (SELECT 1 FROM invito_a_fatturare_item r JOIN invito_a_fatturare ri ON ri.id=r.invito_id AND ri.deleted=0 WHERE r.deleted=0 AND r.riga_origine_id=l.id AND ri.stato<>'Annullato')");
-  $s->execute([$i->get('fornitorePartnerId')]);$ids=[];
-  foreach ($s->fetchAll(\PDO::FETCH_COLUMN) as $id) {
-   $l=$this->em->getEntityById('InvitoAFatturareItem',$id);
-   $parent=$this->em->getEntityById('InvitoAFatturare',$l->get('invitoId'));
-   if ($this->acl->checkEntity($l,'read')&&$this->acl->checkEntity($parent,'read')) $ids[]=$id;
+  if (!$this->workflow->isDraft($i)) throw new BadRequest('Selezione disponibile solo in Bozza o In verifica.');
+  foreach (['name','tipo','importo','importoConsolidato'] as $field) if (!$this->acl->checkField('Provvigione',$field,'read')) throw new Forbidden();
+  $text=trim((string)$r->getQueryParam('text'));
+  $query=$this->em->getQueryBuilder()->select()->from('Provvigione')->withDeleted()->where(['fornitorePartnerId'=>$i->get('fornitorePartnerId'),'name*'=>'%'.$text.'%'])->order('name','ASC')->build();
+  $list=[];$ids=[];
+  foreach ($this->em->getRDBRepository('Provvigione')->clone($query)->find() as $p) {
+   if ($p->get('deleted') && !$this->workflow->isHistoricalCommission($p)) continue;
+   if (!$this->acl->checkEntity($p,'read')) continue;
+   if ($p->get('deleted')) {
+    $recorded=$this->em->getPDO()->prepare("SELECT id FROM invito_a_fatturare_item WHERE provvigione_id=? AND movimento='Addebito' LIMIT 1");
+    $recorded->execute([$p->getId()]);if (!$recorded->fetchColumn()) continue;
+   }
+   $q=$p->get('contrattoId')?$this->em->getEntityById('Quote',$p->get('contrattoId')):null;
+   if (!$q || !$this->acl->checkEntity($q,'read')) continue;
+   $same=$this->em->getRDBRepository('InvitoAFatturareItem')->where(['invitoId'=>$i->getId(),'provvigioneId'=>$p->getId(),'movimento'=>'Storno'])->findOne();
+   if ($same) continue;
+   $previous=$this->em->getPDO()->prepare("SELECT COALESCE(SUM(l.importo_consolidato),0) FROM invito_a_fatturare_item l JOIN invito_a_fatturare i ON i.id=l.invito_id AND i.deleted=0 AND i.stato<>'Annullato' WHERE l.deleted=0 AND l.provvigione_id=? AND l.movimento='Storno'");
+   $previous->execute([$p->getId()]);$prior=round((float)$previous->fetchColumn(),2);
+   $source=round((float)($p->get('importoConsolidato')??$p->get('importo')),2);
+   $list[]=['id'=>$p->getId(),'name'=>$p->get('name'),'state'=>($p->get('deleted')?'Archiviata · ':'').$q->get('status').' / '.$q->get('statoContratto').($prior!=0?' · Rettifiche precedenti: '.number_format($prior,2,',','.').' EUR':''),'amount'=>-$source];
+   $ids[]=$p->getId();if(count($list)>=100)break;
   }
-  return (object)['ids'=>$ids];
+  return (object)['ids'=>$ids,'list'=>$list];
  }
  public function run(Request $r): object {
   $b=$r->getParsedBody();$i=$this->invoice($b->id??null,'edit');
+  if (isset($b->entries)) {
+   if (!is_array($b->entries) || !$b->entries || count($b->entries)>200) throw new BadRequest('Selezionare da 1 a 200 voci.');
+   $ids=[];$amounts=[];
+   foreach ($b->entries as $entry) {
+    $id=$entry->id??null;$amount=$entry->amount??null;
+    if (!is_string($id) || !is_numeric($amount) || !is_finite((float)$amount) || abs((float)$amount)>100000000 || abs((float)$amount-round((float)$amount,2))>0.000001 || isset($amounts[$id])) throw new BadRequest('Importo o selezione non validi.');
+    $ids[]=$id;$amounts[$id]=round((float)$amount,2);
+   }
+   return (object)['count'=>$this->add($i,$ids,$amounts)];
+  }
   if (!is_array($b->ids??null)) throw new BadRequest('Selezionare le voci pagate da stornare.');
   return (object)['count'=>$this->add($i,$b->ids)];
  }
- public function add(Entity $i,array $ids): int {
+ public function add(Entity $i,array $ids,array $amounts=[]): int {
   if (!$this->acl->checkEntity($i,'edit')||!$this->acl->checkScope('InvitoAFatturareItem','create')) throw new Forbidden();
   if (!$ids||count($ids)>200) throw new BadRequest('Selezionare da 1 a 200 voci.');
   foreach ($ids as $id) if (!is_string($id)||!preg_match('/^[a-zA-Z0-9]+$/',$id)) throw new BadRequest('Selezione non valida.');
@@ -44,11 +69,12 @@ class Storni
    $this->workflow->lock($i);$i=$this->invoice($i->getId(),'edit');
    if (!$this->workflow->isDraft($i)) throw new BadRequest('Lo storno richiede un invito in Bozza o In verifica.');
    foreach ($ids as $id) {
-    $commission=$this->em->getEntityById('Provvigione',$id);
+    $commission=$this->workflow->invoiceCommission($id);
     if (!$commission||!$this->acl->checkEntity($commission,'read')) throw new Forbidden();
     if ($commission->get('fornitorePartnerId')!==$i->get('fornitorePartnerId')) throw new BadRequest('Fornitore non corrispondente.');
     $line=$this->em->getNewEntity('InvitoAFatturareItem');
     $line->set(['invitoId'=>$i->getId(),'movimento'=>'Storno','provvigioneId'=>$id,'tipoLiquidazione'=>'Da verificare']);
+    if (array_key_exists($id,$amounts)) $line->set('importoConsolidato',$amounts[$id]);
     $this->em->saveEntity($line);
    }
    $tm->commit();return count($ids);

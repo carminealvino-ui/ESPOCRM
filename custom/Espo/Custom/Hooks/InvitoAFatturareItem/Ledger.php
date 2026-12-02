@@ -86,10 +86,10 @@ class Ledger implements \Espo\Core\Hook\Hook\BeforeSave, \Espo\Core\Hook\Hook\Af
         if ($movement==='Addebito') $this->flow->validateMember($i,$p);
         elseif ($p->get('fornitorePartnerId')!==$i->get('fornitorePartnerId')) throw new BadRequest('Fornitore non corrispondente.');
         if ($movement==='Storno' && !$origin) {
-            $dupe=$this->em->getPDO()->prepare("SELECT l.id FROM invito_a_fatturare_item l JOIN invito_a_fatturare i ON i.id=l.invito_id AND i.deleted=0 WHERE l.provvigione_id=? AND l.movimento='Storno' AND l.deleted=0 AND i.stato<>'Annullato' FOR UPDATE");
-            $dupe->execute([$p->getId()]);
+            $dupe=$this->em->getPDO()->prepare("SELECT l.id FROM invito_a_fatturare_item l JOIN invito_a_fatturare i ON i.id=l.invito_id AND i.deleted=0 WHERE l.invito_id=? AND l.provvigione_id=? AND l.movimento='Storno' AND l.deleted=0 AND i.stato<>'Annullato' FOR UPDATE");
+            $dupe->execute([$i->getId(),$p->getId()]);
             foreach ($dupe->fetchAll(\PDO::FETCH_COLUMN) as $other) {
-                if ($line->isNew() || $other!==$line->getId()) throw new BadRequest('Questa provvigione ha gia uno storno in un invito attivo.');
+                if ($line->isNew() || $other!==$line->getId()) throw new BadRequest('Questa provvigione ha gia uno storno in questo invito. Modificare la riga esistente.');
             }
         }
         if ($movement==='Addebito') {

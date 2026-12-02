@@ -25,20 +25,12 @@ define('custom:views/invito/record/panels/movimenti-rettifiche-v2', ['views/reco
             }
             if (this.selecting) return;
             this.selecting = true;
-            Espo.Ajax.getRequest('InvitoAFatturare/action/provvigioniIncluse', {id: this.model.id}).then(data => {
-                return this.createView('selectStorniDialog', 'custom:views/invito/modals/select-provvigioni-disponibili', {
-                    scope: 'Provvigione', multiple: true, createButton: false, massRelateEnabled: false,
-                    filters: {fornitorePartner: {type: 'equals', attribute: 'fornitorePartnerId', value: data.fornitorePartnerId, data: {type: 'is', nameValue: data.fornitorePartnerName}}},
-                    supplierId: data.fornitorePartnerId, boolFilterList: [], orderBy: 'dataContrattoInvito', orderDirection: 'desc'
-                }, view => {
-                    view.render();
-                    this.listenToOnce(view, 'select', selected => {
-                        const ids = (Array.isArray(selected) ? selected : [selected]).map(model => model.id);
-                        Espo.Ajax.postRequest('InvitoAFatturare/action/aggiungiStorni', {id: this.model.id, ids: ids}).then(result => {
-                            Espo.Ui.success('Rettifiche aggiunte: ' + result.count);
-                            this.model.trigger('update-related:righeProvvigionali'); this.model.fetch();
-                        });
-                    });
+            this.createView('selectStorniDialog', 'custom:views/invito/modals/reverse-commissions', {
+                invoiceId: this.model.id
+            }, view => {
+                view.render();
+                this.listenToOnce(view, 'added', () => {
+                    this.model.trigger('update-related:righeProvvigionali'); this.model.fetch();
                 });
             }).finally(() => { this.selecting = false; });
         },
