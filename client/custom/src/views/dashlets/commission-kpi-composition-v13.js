@@ -94,20 +94,28 @@ define('custom:views/dashlets/commission-kpi-composition-v13', ['custom:views/da
                     detail.reversals=true;detail.rows=[...grouped.values()];
                 }
                 if(type==='forecast' && !category){
-                    const f=s.forecast[key], individual={records:(f.records||[]).filter(r=>r.id)};
-                    detail.rows=this.contractRows(f);detail.count=f.contractCount||0;detail.contracts=true;
-                    detail.commissionTotal=this.money(f.cents-(f.records||[]).filter(r=>!r.id).reduce((sum,r)=>sum+Math.round(r.amount*100),0));
+                    const f=s.forecast[key], upper=(f.allRecords||f.records||[]).filter(r=>!['plus','minus'].includes(r.settlementCategory||r.category));
+                    const contracts={};let upperCents=0;
+                    for(const r of upper){
+                        const cents=Math.round(r.amount*100);upperCents+=cents;
+                        if(!r.contractId)continue;
+                        if(!contracts[r.contractId])contracts[r.contractId]={id:r.contractId,entityType:'Quote',name:r.contractName||r.name,date:r.contractDate||r.date,amount:0,components:{},status:r.status};
+                        const contract=contracts[r.contractId];contract.amount=Math.round((contract.amount+r.amount)*100)/100;
+                        contract.components[r.category]=(contract.components[r.category]||0)+cents;
+                    }
+                    detail.rows=this.contractRows({contracts});detail.count=Object.keys(contracts).length;detail.contracts=true;
+                    detail.rows.push(...this.detailRows({records:upper.filter(r=>!r.contractId)}));
+                    detail.commissionTotal=this.money(upperCents);
                     detail.generalTotal=this.money(f.cents);
                 }
                 if(type==='forecast'){
                     const f=s.forecast[key];
                     const invoices=new Map();
                     for(const row of f.allRecords||[]){
-                        if(!row.actualInvoice)continue;
+                        if(!row.actualInvoice || !['plus','minus'].includes(row.settlementCategory))continue;
                         if(!invoices.has(row.invoiceId)){
                             invoices.set(row.invoiceId,{name:row.invoiceName,month:row.invoiceMonth,records:[],plus:0,minus:0,bonus:0});
                         }
-                        if(!['plus','minus','bonus'].includes(row.settlementCategory))continue;
                         const invoice=invoices.get(row.invoiceId);
                         invoice[row.settlementCategory]+=Math.round(row.amount*100);
                         invoice.records.push({...row,name:row.contractName,date:row.contractDate});
@@ -119,14 +127,13 @@ define('custom:views/dashlets/commission-kpi-composition-v13', ['custom:views/da
                         totals:[
                             {label:'Plus da invito',value:this.money(invoice.plus)},
                             {label:'Minus da invito',value:this.money(invoice.minus)},
-                            {label:'Saldo Plus/Minus da invito',value:this.money(invoice.plus+invoice.minus)},
-                            {label:'Premi e bonus da invito',value:this.money(invoice.bonus)}
+                            {label:'Saldo Plus/Minus da invito',value:this.money(invoice.plus+invoice.minus)}
                         ]
                     }));
                     const available=!!f.settlement;
                     const st=f.settlement||{month:(f.label||'').match(/\d{4}-\d{2}/)?.[0]||'',records:[]};
                     if(available||!invoices.size)detail.settlement={month:st.month,unavailable:!available,estimated:!!st.estimated,warnings:st.warnings,rows:this.detailRows(st),
-                        totals:[['Plus lordi','arielPlusLordo'],['Minus lordi','arielMinusLordo'],['Compensazione commerciale','arielCompensato'],['Saldo commerciale','arielSaldoMinusPlus'],['Quota plus provvigionale (35%)','arielProvvigionePlus'],['Minus residuo presuntivo (35%)','arielAddebitoMinus'],['Premio produzione presuntivo','arielPremioProduzione']].map(([label,k])=>({label,value:available?this.money(st[k]):'Da calcolare'}))};
+                        totals:[['Plus lordi','arielPlusLordo'],['Minus lordi','arielMinusLordo'],['Compensazione commerciale','arielCompensato'],['Saldo commerciale','arielSaldoMinusPlus'],['Quota plus provvigionale (35%)','arielProvvigionePlus'],['Minus residuo presuntivo (35%)','arielAddebitoMinus']].map(([label,k])=>({label,value:available?this.money(st[k]):'Da calcolare'}))};
                 }
             }
             this.createView('commissionDetail','custom:views/modals/commission-kpi-detail-v2',{detail}).then(view=>{this.listenTo(view,'saved',()=>this.loadSummary());view.render();});
