@@ -31,6 +31,9 @@ class ProvvigioneConsolidata implements AfterSave
         }
 
         if (!$this->shouldRecalculate($entity)) {
+            if ($entity->isAttributeChanged('ordineIncompletoAriel')) {
+                $this->provvigioneManager->syncArielOrderCompleteness($entity);
+            }
             return;
         }
 
@@ -54,6 +57,7 @@ class ProvvigioneConsolidata implements AfterSave
         }
 
         $watch = [
+            'dataAccettazioneCessione',
             'itemList',
             'amount',
             'taxAmount',

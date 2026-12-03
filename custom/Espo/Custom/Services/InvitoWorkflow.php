@@ -42,7 +42,7 @@ class InvitoWorkflow
     public function isHistoricalCommission(Entity $p): bool
     {
         $q=$p->get('contrattoId') ? $this->em->getEntityById('Quote',$p->get('contrattoId')) : null;
-        return $q && ($q->get('status') === 'Invalido' || $q->get('statoContratto') === 'Annullato');
+        return $q && ($q->get('status') === 'Invalido' || $q->get('statoContratto') === 'Annullato' || $q->get('dataAccettazioneCessione'));
     }
     public function invoiceCommission(?string $id): ?Entity
     {

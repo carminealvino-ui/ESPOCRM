@@ -244,6 +244,18 @@ class ProvvigioneManager
             return $provvigione;
         }
 
+        if ($quote->get('dataAccettazioneCessione') && in_array($context['regime'],['ARIEL 2025','ARIEL 2026'],true)) {
+            // Preserve ledger history while replacing the contractual entitlement.
+            foreach ($this->entityManager->getRDBRepository('Provvigione')->where(['contrattoId'=>$quote->getId()])->find() as $old) {
+                if ($old->get('tipo')==='Compenso cessione contratto') continue;
+                $this->entityManager->removeEntity($old,['skipHooks'=>true,'skipFormula'=>true,'silent'=>true]);
+            }
+            $cession=$this->saveConsolidataProvvigione($opportunity,$quote,$category,['importo'=>100.0],$context,'Compenso cessione contratto');
+            $this->statusSync->syncProvvigioniForQuote($quote);
+            $this->refreshQuoteTotaleProvvigioni($quote);
+            return $cession;
+        }
+
         if ($context['regime'] === 'ARIEL 2026') {
             return $this->createConsolidataAriel2026($opportunity, $quote, $category, $context, $imponibile);
         }
@@ -425,6 +437,7 @@ class ProvvigioneManager
      * @return list<string>
      */
     private const AUTO_PROVVIGIONE_TIPI = [
+        'Compenso cessione contratto',
         'Bonus Estate 2026',
         'Bonus Ordine Completo',
         'Provvigione Base',
@@ -709,6 +722,7 @@ class ProvvigioneManager
     /** Update only the completeness bonus, preserving the base and other commissions. */
     public function syncArielOrderCompleteness(Entity $quote): void
     {
+        if ($quote->get('dataAccettazioneCessione')) return;
         $opportunity = $this->resolveOpportunityForQuote($quote, null);
         if (!$opportunity) return;
         $category = $this->resolveProductCategory($quote, $opportunity);
@@ -1102,6 +1116,10 @@ class ProvvigioneManager
             ]);
         }
 
+        if ($tipo==='Compenso cessione contratto') {
+            $provvigione->set(['baseCalcolo'=>'GettoneFisso','importoBaseCalcolo'=>100.0,'tassoProvvigioni'=>null,
+                'dataCompetenza'=>substr((string)$quote->get('dataAccettazioneCessione'),0,7).'-01']);
+        }
         $importo = $provvigione->get('importoConsolidato') ?? $provvigione->get('importo');
 
         if ($importo !== null && $importo !== '') {

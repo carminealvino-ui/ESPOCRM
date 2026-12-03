@@ -880,6 +880,7 @@ class QuotePricingCalculator
      */
     public function resolveMinusPlusForQuote(Entity $quote): ?float
     {
+        if ($quote->get('dataAccettazioneCessione')) return 0.0;
         $importoNet = $this->resolveImponibileNetto($quote);
         $prezzoCodiceNet = $this->resolvePrezzoCodiceNetForMinusPlus($quote, null);
         $costiAggiuntivi = $this->resolveCostiAggiuntiviNet($quote);

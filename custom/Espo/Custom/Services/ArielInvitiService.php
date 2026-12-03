@@ -25,7 +25,7 @@ class ArielInvitiService
     public function quoteData(Entity $q): array
     {
         $data=[];
-        foreach (['status','statoContratto','finanziamento','statoFinanziamento','bloccoOrdineAriel','dataInstallazione','dataAttivazione','dateQuoted','importoContratto','grandTotalAmount','importoCaparra'] as $f) $data[$f]=$q->get($f);
+        foreach (['status','statoContratto','finanziamento','statoFinanziamento','bloccoOrdineAriel','dataInstallazione','dataAttivazione','dateQuoted','importoContratto','grandTotalAmount','importoCaparra','dataAccettazioneCessione'] as $f) $data[$f]=$q->get($f);
         return $data;
     }
     public function maturity(Entity $q): ?string { return ArielInvoicePolicy::maturity($this->quoteData($q)); }
@@ -46,6 +46,7 @@ class ArielInvitiService
     }
     public function validateMember(Entity $i, Entity $p): void
     {
+        if ($this->quoteFor($p)?->get('dataAccettazioneCessione') && $p->get('tipo')!=='Compenso cessione contratto') throw new BadRequest('Contratto ceduto: il compenso complessivo e 100 EUR. Rimuovere dalla bozza le precedenti voci e selezionare Compenso cessione contratto.');
         $manualExtra = $this->monthlyOnly($p) && !$i->get('arielIncludiSaldoMensile');
         if ($this->monthlyOnly($p) && !$manualExtra) throw new BadRequest('Disattivare Includi saldo minus/plus del mese per selezionare singoli plus o minus.');
         if ($manualExtra) {
@@ -129,6 +130,7 @@ class ArielInvitiService
                 }
             }
             foreach ($quotes as $id=>$q) {
+                if ($q->get('dataAccettazioneCessione')) continue; // Accepted cession has no commercial plus/minus.
                 $signed=ArielInvoicePolicy::date($q->get('dateQuoted'));
                 // Existing legacy commercial rules remain in force before their cutover.
                 if (!$signed || $signed < ProvvigioneAccrual::ARIEL_2026_CUTOVER || $q->get('status')==='Bozza') continue;

@@ -11,6 +11,10 @@
         "requireCancellationReason": {
             "className": "Espo\\Custom\\Hooks\\Quote\\RequireCancellationReason",
             "order": 10001
+        },
+        "cessioneAzienda": {
+            "className": "Espo\\Custom\\Hooks\\Quote\\CessioneAzienda",
+            "order": 10000
         }
     },
     "afterSave": {

@@ -50,7 +50,8 @@
                 "Bonus Taxi",
                 "Bonus Ordine Completo",
                 "Patto di non concorrenza (PNC)",
-                "Premio produzione"
+                "Premio produzione",
+                "Compenso cessione contratto"
             ],
             "default": "Provvigione Base",
             "maxLength": 100,

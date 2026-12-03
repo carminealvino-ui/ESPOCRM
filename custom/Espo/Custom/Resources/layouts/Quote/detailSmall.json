@@ -28,6 +28,22 @@
                 {
                     "name": "amount"
                 }
+            ],
+            [
+                false,
+                false,
+                {
+                    "name": "importoSaldo"
+                },
+                {
+                    "name": "finanziamento"
+                }
+            ],
+            [
+                {
+                    "name": "dataAccettazioneCessione"
+                },
+                false
             ]
         ],
         "style": "default",

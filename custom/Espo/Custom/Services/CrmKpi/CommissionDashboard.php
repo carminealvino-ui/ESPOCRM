@@ -68,7 +68,7 @@ class CommissionDashboard
     public static function category(?string $type): string
     {
         return match ($type) {
-            'Provvigione Base', 'Bonus Ordine Completo', 'Provvigione ordine completo', 'Patto di non concorrenza (PNC)' => 'provvigioni',
+            'Compenso cessione contratto', 'Provvigione Base', 'Bonus Ordine Completo', 'Provvigione ordine completo', 'Patto di non concorrenza (PNC)' => 'provvigioni',
             'Plus Provvigionale' => 'plus',
             'Minus Provvigionale' => 'minus',
             'Bonus (Sabato-Domenica)', 'Gara (Soglia >2.5k)', 'Gara (Soglia >3.5)',
@@ -107,7 +107,7 @@ class CommissionDashboard
         // All contributing fields are required: restricted fields must not leak via aggregates.
         $fields = [
             'Quote'=>['name','dateQuoted','productBrand','statoContratto','statoFinanziamento','totaleProvvigioni',
-                'status','finanziamento','opportunita','numeroContratto','bloccoOrdineAriel','dataInstallazione','dataAttivazione','importoContratto','grandTotalAmount','importoCaparra'],
+                'status','finanziamento','opportunita','numeroContratto','bloccoOrdineAriel','dataInstallazione','dataAttivazione','importoContratto','grandTotalAmount','importoCaparra','dataAccettazioneCessione'],
             'Provvigione'=>['name','contratto','importo','importoConsolidato','statoProvvigione','regimeProvvigione','tipo',
                 'dataPagamento','dataLiquidazioneEffettiva','dataLiquidazionePrevista','dataInstallazione','dataAttivazione',
                 'consolidata','fornitorePartner','productBrand','regolaProvvigionale','importoPagatoInviti','residuoProvvigionale','differenzaChiusura','differenzaDaVerificare'],

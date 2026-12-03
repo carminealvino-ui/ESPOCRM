@@ -1,22 +1,43 @@
 {
     "fields": {
         "statoProvvigione": "Stato provvigione",
-        "regimeProvvigione": "Regime provvigionale",
+        "regimeProvvigione": "Regime Provvigionale",
         "dataInstallazione": "Data installazione",
         "dataAttivazione": "Data attivazione servizio",
         "dataCompetenza": "Data competenza",
         "dataLiquidazionePrevista": "Liquidazione prevista",
         "dataLiquidazioneEffettiva": "Liquidazione effettiva",
-        "importoPrevisto": "Importo previsto",
-        "importoConsolidato": "Importo consolidato",
-        "scostamentoImporto": "Scostamento",
+        "importoConsolidato": "Importo Consolidato",
         "giorniLiquidazioneDaAttivazione": "Giorni liquidazione da attivazione",
         "appuntamento": "Appuntamento",
         "opportunita": "Opportunita",
         "productCategory": "Categoria prodotto",
         "invitoAFatturare": "Invito a fatturare",
         "fornitorePartner": "Fornitore / Partner",
-        "productBrand": "Brand"
+        "productBrand": "Brand",
+        "baseCalcolo": "Base Calcolo",
+        "importoBaseCalcolo": "Importo Base Calcolo",
+        "importoBaseCalcoloConverted": "Importo Base Calcolo (convertito)",
+        "importoBaseCalcoloCurrency": "Importo Base Calcolo (valuta)",
+        "importoConsolidatoConverted": "Importo Consolidato (convertito)",
+        "importoConsolidatoCurrency": "Importo Consolidato (valuta)",
+        "regolaProvvigionale": "Regola Provvigionale",
+        "name": "Provvigione",
+        "consolidata": "Consolidata in invito",
+        "numeroFattura": "Numero fattura",
+        "dataFattura": "Data fattura",
+        "dataPagamento": "Data pagamento",
+        "importoConsolidatoInviti": "Netto consolidato negli inviti",
+        "importoConsolidatoInvitiCurrency": " (Valuta)",
+        "importoConsolidatoInvitiConverted": " (Convertito)",
+        "importoPagatoInviti": "Incassato consolidato",
+        "residuoProvvigionale": "Residuo da incassare",
+        "differenzaChiusura": "Differenza di chiusura",
+        "esitoLiquidazione": "Liquidazione provvigionale",
+        "tipoLiquidazione": "Acconto / saldo / chiusura",
+        "bloccoOrdineAriel": "Blocco ordine (retrocessione)",
+        "dataRettificaAriel": "Data rettifica",
+        "differenzaDaVerificare": "Differenza inviti da verificare (+/-)"
     },
     "options": {
         "statoProvvigione": {
@@ -29,6 +50,34 @@
             "InInvito": "In invito a fatturare",
             "Fatturata": "Fatturata",
             "Stornata": "Stornata"
+        },
+        "baseCalcolo": {
+            "ImponibileContratto": "Imponibile Contratto",
+            "Plusvalenza": "Plusvalenza",
+            "Minusvalenza": "Minusvalenza",
+            "MargineSuListino": "Margine Su Listino",
+            "CanoneMensile": "Canone Mensile",
+            "GettoneFisso": "Gettone Fisso",
+            "NumeroPod": "Pod"
+        },
+        "regimeProvvigione": {
+            "": "",
+            "ARQUATI 2023": "ARQUATI 2023",
+            "ARIEL 2025": "ARIEL 2025",
+            "ARIEL 2026": "ARIEL 2026",
+            "ARTEL": "ARTEL",
+            "PROGETTO": "PROGETTO",
+            "VODAFONE - INFLOW (Coefficiente)": "VODAFONE - INFLOW (Coefficiente)",
+            "VODAFONE - Revenue Sharing": "VODAFONE - Revenue Sharing",
+            "FASTWEB ENERGIA": "FASTWEB ENERGIA",
+            "ENEL 2024": "ENEL 2024",
+            "ENEL": "ENEL",
+            "WIND": "WIND",
+            "GENERICO": "GENERICO"
+        },
+        "tipo": {
+            "Bonus Ordine Completo": "Provvigione ordine completo",
+            "Compenso cessione contratto": "Compenso cessione contratto"
         }
     },
     "presetFilters": {
@@ -36,5 +85,8 @@
         "inPagamento": "In pagamento",
         "pagato": "Pagato",
         "inesigibile": "Inesigibile"
+    },
+    "links": {
+        "righeInvito": "Storico inviti e storni"
     }
 }

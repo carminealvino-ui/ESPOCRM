@@ -48,20 +48,15 @@
                     "name": "statoContratto"
                 },
                 {
-                    "name": "importoCaparra"
+                    "name": "causaleAnnullamento"
                 }
             ],
             [
                 {
-                    "name": "causaleAnnullamento"
-                },
-                false,
-                false
-            ],
-            [
-                false,
-                {
                     "name": "finanziamento"
+                },
+                {
+                    "name": "importoCaparra"
                 },
                 {
                     "name": "importoSaldo"
@@ -71,6 +66,12 @@
                 {
                     "name": "description"
                 }
+            ],
+            [
+                {
+                    "name": "dataAccettazioneCessione"
+                },
+                false
             ]
         ],
         "style": "default",

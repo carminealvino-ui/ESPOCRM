@@ -97,7 +97,8 @@
         "tipoLiquidazione": "Acconto / saldo / chiusura",
         "tassoProvvigioneTotale": "Tasso Provvigionale",
         "contractingParty": "Contraente",
-        "causaleAnnullamento": "Causale annullamento"
+        "causaleAnnullamento": "Causale annullamento",
+        "dataAccettazioneCessione": "Cessione accettata dall’azienda · data"
     },
     "links": {
         "cAP": "CAP",
@@ -148,9 +149,19 @@
             "Invalido": "Invalido",
             "Appuntamento fissato": "Appuntamento fissato",
             "Sospeso": "Sospeso"
+        },
+        "causaleAnnullamento": {
+            "": "",
+            "Finanziamento KO": "Finanziamento KO",
+            "Irreperibilità": "Irreperibilità",
+            "Infattibilità tecnica": "Infattibilità tecnica",
+            "Altro": "Altro"
         }
     },
     "layouts": {
         "finanziamento": "Finanziamento"
+    },
+    "tooltips": {
+        "dataAccettazioneCessione": "Inserire solo dopo l’accettazione dell’azienda. Compenso unico di 100 € complessivi, senza altre provvigioni né minusvalenza da compensare. Maturazione alla data indicata."
     }
 }
