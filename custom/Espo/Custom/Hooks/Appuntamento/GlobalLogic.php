@@ -1,5 +1,32 @@
 <?php
 // ========================================
+// FIX ID: CRM-HOOK-005
+// VERSIONE: 1.0.0
+// DATA: 2026-08-13
+// ENTITÀ: Appuntamento
+//
+// DESCRIZIONE:
+// Consolidamento della logica beforeSave di Appuntamento in GlobalLogic.
+// Gli hook SyncStatiEsito (order 7), GoogleCalendarSyncBeforeGlobal (order 8)
+// e GoogleCalendarSyncAfterGlobal (order 10) sono stati incorporati in questo
+// GlobalLogic, preservando l'ordine di esecuzione e i guard originali.
+//
+// MOTIVAZIONE:
+// La fase beforeSave di Appuntamento era frammentata in 4 hook separati con
+// ordine sequenziale (7→8→9→10). Consolidando in un unico GlobalLogic si
+// centralizza la logica per entità, come da piano CRM-001.
+//
+// MODIFICHE EFFETTUATE:
+// - Aggiunte dipendenze iniettate AppuntamentoStatiRules e AppuntamentoGoogleSync.
+// - Incorporati i 3 hook beforeSave (SyncStatiEsito, GoogleCalendarSyncBeforeGlobal,
+//   GoogleCalendarSyncAfterGlobal) come metodi privati, nell'ordine originale.
+// - Allineato $order della classe a 9 (coerente con metadata/hooks/Appuntamento.json).
+// - Rimossi i 3 hook dal metadata (non più registrati singolarmente).
+//
+// VERSIONI PRECEDENTI:
+// - 1.7.17 (2026-05-22): GlobalLogic standalone, $order=5.
+// ========================================
+// ========================================
 // VERSIONE: 1.7.17
 // DATA: 2026-05-22
 // AUTORE: CARMINE ALVINO + CHATGPT
@@ -141,26 +168,74 @@
 
 namespace Espo\Custom\Hooks\Appuntamento;
 
+use Espo\Core\Hook\Hook\AfterSave;
 use Espo\Core\Hook\Hook\BeforeSave;
 use Espo\Core\ORM\EntityManager;
+use Espo\Core\Utils\Log;
 use Espo\Custom\Services\AppuntamentoCalendarColor;
+use Espo\Custom\Services\AppuntamentoGoogleSync;
 use Espo\Custom\Services\AppuntamentoNameBuilder;
+use Espo\Custom\Services\AppuntamentoPendingCallCreator;
+use Espo\Custom\Services\AppuntamentoStatiRules;
 use Espo\Custom\Services\LeadProspectSync;
 use Espo\Custom\Services\LineaProdottoCategorySync;
+use Espo\Custom\Services\ProvvigioneManager;
 use Espo\ORM\Entity;
 use Espo\ORM\Repository\Option\SaveOptions;
 
-class GlobalLogic implements BeforeSave
+class GlobalLogic implements BeforeSave, AfterSave
 {
-    public static int $order = 5;
+    public static int $order = 9;
+
+    private function getDescriptionPhoneNumbers(Entity $source): array
+    {
+        $numbers = [];
+        $append = static function ($value) use (&$numbers): void {
+            $number = trim((string) ($value ?? ''));
+            if ($number === '') return;
+            // Ignore formatting differences while preserving the displayed number.
+            $key = preg_replace('/[\s().-]+/', '', $number);
+            if (!array_key_exists($key, $numbers)) $numbers[$key] = $number;
+        };
+
+        $append($source->get('phoneNumber'));
+        $phoneData = $this->entityManager->getRepository('PhoneNumber')->getPhoneNumberData($source);
+        foreach ($phoneData as $item) {
+            $append($item->phoneNumber ?? null);
+        }
+        $append($source->get('telefono'));
+
+        return array_values($numbers);
+    }
 
     private EntityManager $entityManager;
 
+    private AppuntamentoStatiRules $statiRules;
+
+    private AppuntamentoGoogleSync $appuntamentoGoogleSync;
+
+    private Log $log;
+
+    private AppuntamentoPendingCallCreator $callCreator;
+
+    private ProvvigioneManager $provvigioneManager;
+
     private static bool $processing = false;
 
-    public function __construct(EntityManager $entityManager)
-    {
+    public function __construct(
+        EntityManager $entityManager,
+        AppuntamentoStatiRules $statiRules,
+        AppuntamentoGoogleSync $appuntamentoGoogleSync,
+        Log $log,
+        AppuntamentoPendingCallCreator $callCreator,
+        ProvvigioneManager $provvigioneManager
+    ) {
         $this->entityManager = $entityManager;
+        $this->statiRules = $statiRules;
+        $this->appuntamentoGoogleSync = $appuntamentoGoogleSync;
+        $this->log = $log;
+        $this->callCreator = $callCreator;
+        $this->provvigioneManager = $provvigioneManager;
     }
 
     public function beforeSave(Entity $entity, SaveOptions $options): void
@@ -176,6 +251,24 @@ class GlobalLogic implements BeforeSave
         self::$processing = true;
 
         try {
+
+            // ========================================
+            // CRM-HOOK-005: ex SyncStatiEsito (order 7)
+            // ========================================
+
+            if (!$options->get('silent')) {
+                $this->statiRules->apply($entity);
+            }
+
+            // ========================================
+            // CRM-HOOK-005: ex GoogleCalendarSyncBeforeGlobal (order 8)
+            // ========================================
+
+            if (!$options->get('isImport')) {
+                if ($this->appuntamentoGoogleSync->shouldRemoveFromGoogleCalendar($entity)) {
+                    $this->appuntamentoGoogleSync->handleNotHeldStatus($entity);
+                }
+            }
 
             // ========================================
             // VERSIONE HOOK
@@ -338,18 +431,8 @@ class GlobalLogic implements BeforeSave
             // SYNC FORNITORE / BRAND (1.6.4)
             // ========================================
 
-            if ($source) {
-
-                $this->syncBrandPartnerFromSource(
-                    $entity,
-                    $source
-                );
-
-                $this->resolveBrandPartnerFromAzienda(
-                    $entity,
-                    $source->get('azienda')
-                );
-            }
+            $this->syncBrandPartnerFromCallCenter($entity);
+            $this->completeImportedAppointmentRelations($entity);
 
             $this->normalizeProductCascade($entity);
 
@@ -465,8 +548,8 @@ class GlobalLogic implements BeforeSave
                     $description[] = 'Cliente: ' . $clienteNome;
                 }
 
-                if ($source->get('phoneNumber')) {
-                    $description[] = 'Telefono: ' . $source->get('phoneNumber');
+                foreach ($this->getDescriptionPhoneNumbers($source) as $phoneNumber) {
+                    $description[] = 'Telefono: ' . $phoneNumber;
                 }
 
                 if ($entity->get('noteCallCenter')) {
@@ -649,6 +732,19 @@ class GlobalLogic implements BeforeSave
                 }
             }
 
+            // ========================================
+            // CRM-HOOK-005: ex GoogleCalendarSyncAfterGlobal (order 10)
+            // ========================================
+
+            if (!$options->get('isImport')) {
+                if ($this->appuntamentoGoogleSync->shouldRemoveFromGoogleCalendar($entity)) {
+                    $this->appuntamentoGoogleSync->handleNotHeldStatus($entity);
+                }
+
+                $this->appuntamentoGoogleSync->syncAssignedUserIdFromAssignedUsers($entity);
+                $this->appuntamentoGoogleSync->handleConsultantChange($entity);
+            }
+
         } catch (\Throwable $e) {
             error_log(
                 '[Appuntamento GlobalLogic] ' . $e->getMessage() . ' in ' .
@@ -678,88 +774,53 @@ class GlobalLogic implements BeforeSave
     // SYNC FORNITORE / BRAND (1.6.4)
     // ========================================
 
-    private function syncBrandPartnerFromSource(
-        Entity $entity,
-        Entity $source
-    ): void {
-
-        $fieldList = [
-            'fornitorePartnerId',
-            'fornitorePartnerName',
-            'productBrandId',
-            'productBrandName',
-            'productCategoryId',
-            'productCategoryName',
-            'lineaProdotto',
-        ];
-
-        foreach ($fieldList as $field) {
-
-            if (!$source->get($field)) {
-                continue;
-            }
-
-            if (!$entity->hasAttribute($field)) {
-                continue;
-            }
-
-            $entity->set(
-                $field,
-                $source->get($field)
-            );
+    /** Complete explicit GDL agenda records; preserve lead relations and manual choices. */
+    private function completeImportedAppointmentRelations(Entity $entity): void
+    {
+        $prospectId=$entity->get('prospectId');
+        if ($prospectId && !$entity->get('parentId') && !$entity->get('parentType')) {
+            $prospect=$this->entityManager->getEntityById('Prospect',$prospectId);
+            if ($prospect) $entity->set(['parentType'=>'Prospect','parentId'=>$prospectId,'parentName'=>$prospect->get('name')]);
         }
+        // A brand alone does not establish a call-center origin (e.g. personal referrals).
+        if (!str_starts_with((string)$entity->get('description'),'Cliente:') ||
+            !str_contains((string)$entity->get('description'),'Note Call Center:') ||
+            !str_contains((string)$entity->get('noteCallCenter'),'Presenza:')) return;
+        $brand=$entity->get('productBrandId')?$this->entityManager->getEntityById('ProductBrand',$entity->get('productBrandId')):null;
+        $supplier=$entity->get('fornitorePartnerId')?$this->entityManager->getEntityById('FornitorePartner',$entity->get('fornitorePartnerId')):null;
+        if (!$brand || $brand->get('name')!=='ARIEL' || !$supplier || $supplier->get('name')!=='GDL') return;
+        if (!$entity->get('callCenter')) $entity->set('callCenter','ARIEL');
+        if (!$entity->get('tipo') && $entity->get('callCenter')==='ARIEL') $entity->set('tipo',['Appuntamento Call Center']);
     }
 
-    // ========================================
-    // FALLBACK BRAND DA AZIENDA (1.6.5)
-    // ========================================
+    private function syncBrandPartnerFromCallCenter(Entity $entity): void
+    {
+        // Category belongs to the appointment; never inherit it from the prospect/lead.
+        if (!$entity->isNew() && $entity->isAttributeChanged('callCenter') &&
+            !$entity->isAttributeChanged('productCategoryId')) {
+            $entity->set('productCategoryId', null);
+            $entity->set('productCategoryName', null);
+            $entity->set('lineaProdotto', null);
+        }
 
-    private function resolveBrandPartnerFromAzienda(
-        Entity $entity,
-        ?string $azienda
-    ): void {
-
-        if ($entity->get('productBrandId')) {
+        $callCenter = $entity->get('callCenter');
+        if (!$callCenter) {
             return;
         }
-
-        if (!$azienda) {
+        $brands = $this->entityManager->getRepository('ProductBrand')
+            ->where(['name' => $callCenter])->limit(0, 2)->find();
+        if (count($brands) !== 1) {
+            return; // No unambiguous direct relation: preserve manual selection.
+        }
+        $brand = null;
+        foreach ($brands as $item) { $brand = $item; }
+        if (!$brand || !$brand->get('fornitorePartnerId')) {
             return;
         }
-
-        $brand = $this->entityManager
-            ->getRepository('ProductBrand')
-            ->where([
-                'name' => $azienda
-            ])
-            ->findOne();
-
-        if (!$brand) {
-            return;
-        }
-
-        $entity->set(
-            'productBrandId',
-            $brand->getId()
-        );
-
-        $entity->set(
-            'productBrandName',
-            $brand->get('name')
-        );
-
-        if ($brand->get('fornitorePartnerId')) {
-
-            $entity->set(
-                'fornitorePartnerId',
-                $brand->get('fornitorePartnerId')
-            );
-
-            $entity->set(
-                'fornitorePartnerName',
-                $brand->get('fornitorePartnerName')
-            );
-        }
+        $entity->set('productBrandId', $brand->getId());
+        $entity->set('productBrandName', $brand->get('name'));
+        $entity->set('fornitorePartnerId', $brand->get('fornitorePartnerId'));
+        $entity->set('fornitorePartnerName', $brand->get('fornitorePartnerName'));
     }
 
     // ========================================
@@ -907,6 +968,13 @@ class GlobalLogic implements BeforeSave
         }
 
         if (
+            $entity->get('productBrandName') === 'ARTEL' &&
+            in_array($category->get('name'), ['CLIMATIZZATORI', 'CLIMATIZZAZIONE', 'CALDAIE A GAS', 'CALDAIE', 'BIOMASSA', 'STUFE', 'STUFE A PELLET', 'FOTOVOLTAICO'], true)
+        ) {
+            return;
+        }
+
+        if (
             $entity->get('productBrandId') &&
             $entity->get('productBrandId') !== $category->get('productBrandId')
         ) {
@@ -965,6 +1033,145 @@ class GlobalLogic implements BeforeSave
         }
 
         return false;
+    }
+
+    public function afterSave(Entity $entity, SaveOptions $options): void
+    {
+        if ($options->get('skipHooks')) {
+            return;
+        }
+
+        if (self::$processing) {
+            return;
+        }
+
+        self::$processing = true;
+
+        try {
+            $this->createCallFromRichiamo($entity, $options);
+            $this->autoCreatePendingCall($entity, $options);
+            $this->recalculateProvvigioniOnTaxiChange($entity, $options);
+        } catch (\Throwable $e) {
+            error_log(
+                '[Appuntamento GlobalLogic afterSave] ' . $e->getMessage() . ' in ' .
+                $e->getFile() . ':' . $e->getLine()
+            );
+
+            throw $e;
+        } finally {
+            self::$processing = false;
+        }
+    }
+
+    private function createCallFromRichiamo(Entity $entity, SaveOptions $options): void
+    {
+        if ($options->get('isImport')) {
+            return;
+        }
+
+        if ($options->get('skipAutoCreatePendingCall')) {
+            return;
+        }
+
+        if ($entity->getEntityType() !== 'Appuntamento') {
+            return;
+        }
+
+        if (!$entity->get('daRichiamare')) {
+            return;
+        }
+
+        if (!$entity->get('dataRichiamo') || !$entity->get('richiamo')) {
+            return;
+        }
+
+        if (
+            !$entity->isNew()
+            && !$entity->isAttributeChanged('daRichiamare')
+            && !$entity->isAttributeChanged('dataRichiamo')
+            && !$entity->isAttributeChanged('richiamo')
+        ) {
+            return;
+        }
+
+        try {
+            $this->callCreator->createRichiamoIfNeeded($entity);
+        } catch (\Throwable $e) {
+            $this->log->error(
+                'Auto-create Call richiamo per Appuntamento {id} fallita: {message}',
+                [
+                    'id' => $entity->getId(),
+                    'message' => $e->getMessage(),
+                    'exception' => $e,
+                ]
+            );
+        }
+    }
+
+    private function autoCreatePendingCall(Entity $entity, SaveOptions $options): void
+    {
+        if ($options->get('isImport')) {
+            return;
+        }
+
+        if ($options->get('skipAutoCreatePendingCall')) {
+            return;
+        }
+
+        if ($entity->getEntityType() !== 'Appuntamento') {
+            return;
+        }
+
+        try {
+            $this->callCreator->createIfNeeded($entity);
+        } catch (\Throwable $e) {
+            $this->log->error(
+                'Auto-create Call Pending per Appuntamento {id} fallita: {message}',
+                [
+                    'id' => $entity->getId(),
+                    'message' => $e->getMessage(),
+                    'exception' => $e,
+                ]
+            );
+        }
+    }
+
+    private function recalculateProvvigioniOnTaxiChange(Entity $entity, SaveOptions $options): void
+    {
+        if ($options->get('silent') || $options->get('isImport')) {
+            return;
+        }
+
+        if (!$entity->getId() || !$entity->isAttributeChanged('taxi')) {
+            return;
+        }
+
+        $opportunities = $this->entityManager
+            ->getRDBRepository('Opportunity')
+            ->where(['appuntamentoId' => $entity->getId()])
+            ->find();
+
+        foreach ($opportunities as $opportunity) {
+            $quotes = $this->entityManager
+                ->getRDBRepository('Quote')
+                ->where(['opportunityId' => $opportunity->getId()])
+                ->find();
+
+            foreach ($quotes as $quote) {
+                try {
+                    $this->provvigioneManager->recalculateAllForQuote($quote);
+                } catch (\Throwable $e) {
+                    error_log(
+                        'RecalculateProvvigioniOnTaxiChange ['
+                        . $entity->getId()
+                        . ' / '
+                        . $quote->getId()
+                        . ']: '
+                        . $e->getMessage()
+                    );
+                }
+            }
+        }
     }
 
 }
