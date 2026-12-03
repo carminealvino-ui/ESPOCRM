@@ -6,7 +6,7 @@ use Espo\ORM\Repository\Option\SaveOptions;
 use Espo\Core\Exceptions\BadRequest;
 use Espo\Custom\Services\ArielInvoicePolicy;
 use Espo\Custom\Services\ArielInvitiService;
-class CessioneAzienda
+class CessioneAzienda implements \Espo\Core\Hook\Hook\BeforeSave
 {
  public function __construct(private EntityManager $em,private ArielInvitiService $ariel){}
  public function beforeSave(Entity $q,SaveOptions $options): void {
