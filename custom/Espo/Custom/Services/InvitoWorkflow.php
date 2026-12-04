@@ -104,7 +104,7 @@ class InvitoWorkflow
 
     {
 
-        $s=$this->em->getPDO()->prepare("SELECT p.id FROM provvigione p JOIN invito_a_fatturare_item l ON l.provvigione_id=p.id AND l.deleted=0 AND l.movimento='Addebito' JOIN invito_a_fatturare i ON i.id=l.invito_id AND i.deleted=0 AND i.stato<>'Annullato' WHERE p.deleted=0 AND p.fornitore_partner_id=? GROUP BY p.id,p.importo_consolidato,p.importo HAVING SUM(CASE WHEN l.movimento<>'Addebito' OR COALESCE(l.tipo_liquidazione,'Saldo')<>'Acconto' THEN 1 ELSE 0 END)>0 OR ABS(ROUND(SUM(COALESCE(l.importo_consolidato,0))*100))>=ABS(ROUND(COALESCE(p.importo_consolidato,p.importo,0)*100))");
+        $s=$this->em->getPDO()->prepare("SELECT p.id FROM provvigione p JOIN invito_a_fatturare_item l ON l.provvigione_id=p.id AND l.deleted=0 AND l.movimento='Addebito' JOIN invito_a_fatturare i ON i.id=l.invito_id AND i.deleted=0 AND i.stato<>'Annullato' WHERE p.deleted=0 AND p.fornitore_partner_id=? GROUP BY p.id,p.importo_consolidato,p.importo,p.stato_provvigione HAVING SUM(CASE WHEN l.movimento<>'Addebito' OR (COALESCE(l.tipo_liquidazione,'Saldo')<>'Acconto' AND NOT (i.stato='Pagato' AND l.tipo_liquidazione='Da verificare' AND p.stato_provvigione='Acconto provvigionale')) THEN 1 ELSE 0 END)>0 OR ABS(ROUND(SUM(COALESCE(l.importo_consolidato,0))*100))>=ABS(ROUND((CASE WHEN p.stato_provvigione='Acconto provvigionale' THEN COALESCE(p.importo,p.importo_consolidato,0) ELSE COALESCE(p.importo_consolidato,p.importo,0) END)*100))");
 
         $s->execute([$supplierId]);$ids=$s->fetchAll(\PDO::FETCH_COLUMN);
         // Archived source rows remain owned by the active documentary settlement.
@@ -607,17 +607,25 @@ class InvitoWorkflow
 
 
 
+    /** Unsettled paid invitations do not replace the original entitlement with zero or a partial advance. */
+    public function invoiceExpectedAmount(Entity $p): float
+    {
+        return (float)($p->get('statoProvvigione')==='Acconto provvigionale'
+            ? ($p->get('importo') ?? $p->get('importoConsolidato'))
+            : ($p->get('importoConsolidato') ?? $p->get('importo')));
+    }
+
     public function validateAllocation(Entity $line, Entity $p): void
 
     {
 
-        $s=$this->em->getPDO()->prepare("SELECT l.id,l.importo_consolidato,l.tipo_liquidazione,l.movimento FROM invito_a_fatturare_item l JOIN invito_a_fatturare i ON i.id=l.invito_id WHERE l.provvigione_id=? AND l.id<>? AND l.movimento='Addebito' AND l.deleted=0 AND i.deleted=0 AND i.stato<>'Annullato' FOR UPDATE");
+        $s=$this->em->getPDO()->prepare("SELECT l.id,l.importo_consolidato,l.tipo_liquidazione,l.movimento,i.stato AS invoice_state FROM invito_a_fatturare_item l JOIN invito_a_fatturare i ON i.id=l.invito_id WHERE l.provvigione_id=? AND l.id<>? AND l.movimento='Addebito' AND l.deleted=0 AND i.deleted=0 AND i.stato<>'Annullato' FOR UPDATE");
 
         $s->execute([$p->getId(),$line->isNew() ? '' : $line->getId()]); $used=0;
 
         foreach($s->fetchAll(\PDO::FETCH_ASSOC) as $row) {
 
-            if ($line->isNew() && ($row['movimento']!=='Addebito' || ($row['tipo_liquidazione'] ?: 'Saldo')!=='Acconto')) throw new BadRequest('Provvigione gia inserita in un invito attivo.');
+            if ($line->isNew() && ($row['movimento']!=='Addebito' || (($row['tipo_liquidazione'] ?: 'Saldo')!=='Acconto' && !($row['invoice_state']==='Pagato' && $row['tipo_liquidazione']==='Da verificare' && $p->get('statoProvvigione')==='Acconto provvigionale')))) throw new BadRequest('Provvigione gia inserita in un invito attivo.');
 
             $used+=(int)round(100*(float)$row['importo_consolidato']);
 
@@ -648,7 +656,7 @@ class InvitoWorkflow
 
         $amount=(int)round(100*(float)$raw);
 
-        $expected=(int)round(100*(float)($p->get('importoConsolidato') ?? $p->get('importo')));
+        $expected=(int)round(100*$this->invoiceExpectedAmount($p));
         // With no other advances, an existing line retains the expected amount captured when it was invoiced.
         // A later credit note may have changed the commission's consolidated ledger balance.
         if (!$line->isNew() && $used===0 && is_numeric($line->getFetched('importoPrevistoRiga'))) {

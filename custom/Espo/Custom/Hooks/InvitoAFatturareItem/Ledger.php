@@ -105,7 +105,7 @@ class Ledger implements \Espo\Core\Hook\Hook\BeforeSave, \Espo\Core\Hook\Hook\Af
         $line->set('tipoLiquidazione',$choice);
         if ($line->isNew()) {
             $source=$origin ?: $p;
-            $amount=$source->get('importoConsolidato') ?? $source->get('importo');
+            $amount=($movement==='Addebito' && !$origin) ? $this->flow->invoiceExpectedAmount($p) : ($source->get('importoConsolidato') ?? $source->get('importo'));
             if ($movement==='Storno' && !$origin) $amount=$line->get('importoConsolidato')!==null ? -(float)$line->get('importoConsolidato') : abs((float)$amount);
             if ($origin) {
                 $entered=$line->get('importoConsolidato') ?? $availableToReverse/100;
