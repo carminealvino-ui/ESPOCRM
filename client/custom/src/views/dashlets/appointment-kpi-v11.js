@@ -28,7 +28,7 @@ define('custom:views/dashlets/appointment-kpi-v11',['custom:views/dashlets/crm-k
         data:function(){
             const s=this.summary||{},m=s.cardMetrics||{},item=key=>({key,label:labels[key],count:m[key]?.count||0}),base=m.totali?.count||0;
             const keys=['totali','lordi','netti','conclusi'],scale=Math.max(base,1);
-            const funnel=keys.map((key,i)=>{const width=(m[key]?.count||0)/scale*1000,lower=i===keys.length-1?0:(m[keys[i+1]]?.count||0)/scale*1000;return {...item(key),color:['#63a7c2','#ccc058','#5cb85c','#18794e'][i],points:`${(1000-width)/2},0 ${(1000+width)/2},0 ${(1000+lower)/2},85 ${(1000-lower)/2},85`,percent:base?((m[key]?.count||0)/base*100).toLocaleString('it-IT',{maximumFractionDigits:1})+'%':'—'};});
+            const funnel=keys.map((key,i)=>{const width=(m[key]?.count||0)/scale*1000,lower=i===keys.length-1?width:(m[keys[i+1]]?.count||0)/scale*1000;return {...item(key),color:['#63a7c2','#ccc058','#5cb85c','#18794e'][i],points:`${(1000-width)/2},0 ${(1000+width)/2},0 ${(1000+lower)/2},85 ${(1000-lower)/2},85`,percent:base?((m[key]?.count||0)/base*100).toLocaleString('it-IT',{maximumFractionDigits:1})+'%':'—'};});
             const months=Object.entries(s.months||{}).filter(([k])=>/^\d{4}-\d{2}$/.test(k)).sort(([a],[b])=>a.localeCompare(b)).slice(-(this.monthCapacity||24));
             const monthMax=Math.max(...months.map(([,b])=>b.lordi.count),1);
             const positive=m.conclusi?.count||0,percent=(n,d)=>d?(n/d*100).toLocaleString('it-IT',{maximumFractionDigits:1})+'%':'—';

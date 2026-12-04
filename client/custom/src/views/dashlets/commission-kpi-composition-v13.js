@@ -153,7 +153,7 @@ define('custom:views/dashlets/commission-kpi-composition-v13', ['custom:views/da
             // These historical subsets overlap: each width is independent, with its signed amount intact.
             const monotonic=values.every((v,i)=>v>=0&&(!i||v<=values[i-1])),scale=Math.max(...values.map(Math.abs),1);
             const funnel=keys.map((key,index)=>{
-                const width=Math.abs(values[index])/scale*1000,lower=monotonic?(index===keys.length-1?0:Math.abs(values[index+1])/scale*1000):width;
+                const width=Math.abs(values[index])/scale*1000,lower=monotonic?(index===keys.length-1?width:Math.abs(values[index+1])/scale*1000):width;
                 return{key,category:selected,label:periodLabels[key],count:fm[key]?.contractCount||0,value:this.money(values[index]),color:['#63a7c2','#ccc058','#89b875','#5cb85c'][index],
                     points:`${(1000-width)/2},0 ${(1000+width)/2},0 ${(1000+lower)/2},36 ${(1000-lower)/2},36`,
                     percent:base!==0?(values[index]/base*100).toLocaleString('it-IT',{maximumFractionDigits:1})+'%':'—'};

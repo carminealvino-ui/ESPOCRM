@@ -44,7 +44,7 @@ define('custom:views/dashlets/sales-kpi',['custom:views/dashlets/crm-kpi-2026092
             const s=this.summary||{},m=s.cardMetrics||{},item=key=>({key,label:labels[key],value:this.money(m[key]?.cents),count:m[key]?.count||0});
             const keys=['totali','lordi','valide','netti'],base=m.totali?.cents||0,values=keys.map(k=>m[k]?.cents||0),scale=Math.max(...values.map(Math.abs),1);
             const monotonic=values.every((v,i)=>v>=0&&(!i||v<=values[i-1]));
-            const funnel=keys.map((key,i)=>{const width=Math.abs(values[i])/scale*1000,lower=monotonic?(i===keys.length-1?0:Math.abs(values[i+1])/scale*1000):width;
+            const funnel=keys.map((key,i)=>{const width=Math.abs(values[i])/scale*1000,lower=monotonic?(i===keys.length-1?width:Math.abs(values[i+1])/scale*1000):width;
                 return{...item(key),color:['#63a7c2','#ccc058','#89b875','#5cb85c'][i],points:`${(1000-width)/2},0 ${(1000+width)/2},0 ${(1000+lower)/2},85 ${(1000-lower)/2},85`,percent:base?(values[i]/base*100).toLocaleString('it-IT',{maximumFractionDigits:1})+'%':'—'};});
             const recentMonths=Object.entries(s.months||{}).filter(([key])=>/^\d{4}-\d{2}$/.test(key)).sort(([a],[b])=>a.localeCompare(b)).slice(-(this.monthCapacity||28));
             const volume=this.monthMode==='volumes', measure=b=>volume?b.count:b.cents;
