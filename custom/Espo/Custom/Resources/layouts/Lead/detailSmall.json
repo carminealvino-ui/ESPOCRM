@@ -8,11 +8,9 @@
             ],
             [
                 {
-                    "name": "fornitorePartner"
+                    "name": "intestatarioDiversoDaProspect"
                 },
-                {
-                    "name": "productBrand"
-                }
+                false
             ],
             [
                 {

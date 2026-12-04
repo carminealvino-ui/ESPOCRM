@@ -38,7 +38,8 @@
         "fornitorePartner": "Fornitore/Partner",
         "productBrand": "Brand",
         "productCategory": "Prodotto - Categoria",
-        "acceptanceStatusMeetings": "Stato Accettazione (Impegno)"
+        "acceptanceStatusMeetings": "Stato Accettazione (Impegno)",
+        "intestatarioDiversoDaProspect": "Intestatario diverso dal prospect"
     },
     "links": {
         "prospect": "Prospect",
@@ -129,5 +130,8 @@
     },
     "presetFilters": {
         "actual": "Nuovo"
+    },
+    "tooltips": {
+        "intestatarioDiversoDaProspect": "Mantiene separati i dati del prospect che ha richiesto l’appuntamento da quelli del Lead e cliente intestatari del contratto. Nessuna sovrascrittura reciproca delle due anagrafiche."
     }
 }

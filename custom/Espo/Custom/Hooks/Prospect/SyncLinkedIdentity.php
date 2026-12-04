@@ -20,6 +20,9 @@ class SyncLinkedIdentity implements AfterSave
     {
         $em=$this->entityManager;$name=trim((string)$prospect->get('name'));
         if(!$name || !$prospect->getId()) return [];
+        foreach ($em->getRDBRepository('Lead')->where(['prospectId'=>$prospect->getId()])->find() as $linked) {
+            if ($linked->get('intestatarioDiversoDaProspect')) return [];
+        }
         $changes=[];$oldNames=[];$accounts=[];
         $recordChange=function(Entity $record, array $patch) use (&$changes,$dryRun,$em) {
             $actual=[];$before=[];

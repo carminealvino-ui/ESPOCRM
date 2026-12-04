@@ -178,6 +178,7 @@ class LeadProspectSync
         Entity $prospect,
         bool $onlyEmpty = true
     ): bool {
+        if ($lead->get('intestatarioDiversoDaProspect')) return false;
         $changed = false;
 
         if ($prospect->get('description')) {

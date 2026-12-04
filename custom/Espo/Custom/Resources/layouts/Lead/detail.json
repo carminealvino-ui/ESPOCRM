@@ -9,14 +9,9 @@
             ],
             [
                 {
-                    "name": "fornitorePartner"
+                    "name": "intestatarioDiversoDaProspect"
                 },
-                {
-                    "name": "productBrand"
-                },
-                {
-                    "name": "productCategory"
-                }
+                false
             ],
             [
                 {

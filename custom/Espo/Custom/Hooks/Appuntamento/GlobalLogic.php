@@ -366,7 +366,7 @@ class GlobalLogic implements BeforeSave, AfterSave
             // 2. PROSPECT
             // ========================================
 
-            $source = $lead ?: $prospect;
+            $source = ($lead && $lead->get('intestatarioDiversoDaProspect') && $prospect) ? $prospect : ($lead ?: $prospect);
 
             // ========================================
             // FIX RELAZIONE PROSPECT

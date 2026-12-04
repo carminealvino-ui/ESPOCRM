@@ -300,6 +300,12 @@
             "type": "link",
             "view": "custom:views/fields/product-category-by-brand",
             "isCustom": true
+        },
+        "intestatarioDiversoDaProspect": {
+            "type": "bool",
+            "default": false,
+            "audited": true,
+            "tooltip": true
         }
     },
     "links": {

@@ -172,6 +172,8 @@ class OpportunityNameBuilder
         ?Entity $appuntamento,
         string $before
     ): string {
+        $contractLead=$opportunity->get('leadId')?$this->entityManager->getEntityById('Lead',$opportunity->get('leadId')):null;
+        if ($contractLead && $contractLead->get('intestatarioDiversoDaProspect')) return trim((string)$contractLead->get('name'));
         $displayName = trim((string) (
             $opportunity->get('prospectName')
             ?: $opportunity->get('leadName')

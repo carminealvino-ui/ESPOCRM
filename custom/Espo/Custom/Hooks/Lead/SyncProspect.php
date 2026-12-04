@@ -15,6 +15,7 @@ class SyncProspect implements AfterSave
     public function afterSave(Entity $lead, SaveOptions $options): void
     {
         if ($options->get('skipHooks') || $options->get('skipLeadProspectSync') || !$lead->getId()) return;
+        if ($lead->get('intestatarioDiversoDaProspect')) return;
         $fields=['salutationName','firstName','lastName','name','b2B','referenteAziendale',
             'phoneNumber','emailAddress','addressStreet','addressCity','addressPostalCode',
             'addressState','addressCountry','cAPId','cAPName','partitaIVA','insegna','website'];
