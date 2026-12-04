@@ -419,6 +419,7 @@ class ProvvigioneManager
         $count = 0;
 
         foreach ($collection as $provvigione) {
+            if (str_starts_with((string)$provvigione->get('description'),'[PREMIO-ESTATE-GDL-DOCUMENTATO]')) continue;
             if ($provvigione->get('consolidata') || $provvigione->get('invitoAFatturareId')) continue;
             if (!$this->statusSync->canRecalculate($provvigione)) {
                 continue;
@@ -459,6 +460,7 @@ class ProvvigioneManager
         $count = 0;
 
         foreach ($collection as $provvigione) {
+            if (str_starts_with((string)$provvigione->get('description'),'[PREMIO-ESTATE-GDL-DOCUMENTATO]')) continue;
             if ($provvigione->get('consolidata') || $provvigione->get('invitoAFatturareId')) continue;
             $tipo = (string) ($provvigione->get('tipo') ?? '');
             $hasRule = (bool) $provvigione->get('regolaProvvigionaleId');
@@ -484,6 +486,7 @@ class ProvvigioneManager
         $count = 0;
 
         foreach ($collection as $provvigione) {
+            if (str_starts_with((string)$provvigione->get('description'),'[PREMIO-ESTATE-GDL-DOCUMENTATO]')) continue;
             if ($provvigione->get('consolidata') || $provvigione->get('invitoAFatturareId')) continue;
             $this->entityManager->removeEntity($provvigione);
             $count++;
@@ -785,6 +788,9 @@ class ProvvigioneManager
         array $context,
         ?float $imponibile
     ): void {
+        $documented=$this->findProvvigioneByContrattoAndTipo($quote->getId(),'Bonus Estate 2026');
+        if ($documented && str_starts_with((string)$documented->get('description'),'[PREMIO-ESTATE-GDL-DOCUMENTATO]')) return;
+
         // AMG / ARTEL does not provide a Saturday-Sunday commission bonus.
         foreach (['fornitorePartner' => 'FornitorePartner', 'productBrand' => 'ProductBrand'] as $link => $type) {
             $source = $quote->get($link . 'Id') ? $quote : $opportunity;
