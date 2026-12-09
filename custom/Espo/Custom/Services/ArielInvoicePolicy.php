@@ -54,8 +54,8 @@ final class ArielInvoicePolicy
     {
         if (!self::date($month)) throw new \InvalidArgumentException('Mese non valido');
         $d = (new \DateTimeImmutable($month))->modify('first day of next month');
-        return ['meseLiquidazione'=>$d->format('Y-m-01'), 'arielDataCaricamento'=>$d->format('Y-m-05'),
-            'arielDataConfermaPrevista'=>$d->format('Y-m-10'), 'arielDataPagamentoPrevista'=>self::paymentDay($d->format('Y-m-01'))];
+        return ['meseLiquidazione'=>$d->format('Y-m-01'), 'arielDataCaricamento'=>$d->format('Y-m-01'),
+            'arielDataConfermaPrevista'=>$d->format('Y-m-01'), 'arielDataPagamentoPrevista'=>self::paymentDay($d->format('Y-m-01'))];
     }
     public static function paymentDay(string $liquidationMonth): string
     {

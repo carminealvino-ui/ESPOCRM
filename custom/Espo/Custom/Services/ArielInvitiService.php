@@ -89,7 +89,7 @@ class ArielInvitiService
             $this->calculateSettlement($i);
         }
         if (in_array($i->get('stato'),['Definitivo','Pagato'],true)) {
-            if (!$wasFinal && ArielInvoicePolicy::today() < $calendar['arielDataConfermaPrevista']) throw new BadRequest('Le provvigioni del fornitore diventano ufficiali il giorno 10 del mese successivo.');
+            if (!$wasFinal && ArielInvoicePolicy::today() < $calendar['arielDataConfermaPrevista']) throw new BadRequest('Le provvigioni del fornitore possono essere confermate dal giorno 1 del mese successivo alla competenza.');
             if (trim((string)$i->get('arielAnomalie'))) throw new BadRequest('Risolvere le verifiche indicate nel riepilogo prima della conferma.');
         }
         if ($i->get('dataProformaKingsistem')) {
