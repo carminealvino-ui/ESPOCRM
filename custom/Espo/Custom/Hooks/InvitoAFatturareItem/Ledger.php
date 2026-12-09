@@ -255,8 +255,23 @@ class Ledger implements \Espo\Core\Hook\Hook\BeforeSave, \Espo\Core\Hook\Hook\Af
     }
 
     public function afterSave(Entity $line, SaveOptions $options): void { $this->refresh($line); }
-    public function beforeRemove(Entity $line, RemoveOptions $options): void { if ($line->get('voceAutomatica') && !$this->flow->isManualCorrectionKey((string) $line->get('voceAutomatica'))) throw new BadRequest('La voce mensile si gestisce dal riepilogo dell invito.'); $this->draft($line); }
-    public function afterRemove(Entity $line, RemoveOptions $options): void { $this->refresh($line); }
+    public function beforeRemove(Entity $line, RemoveOptions $options): void
+    {
+        $this->draft($line);
+        $key = (string) $line->get('voceAutomatica');
+        if ($key && !$this->flow->isManualCorrectionKey($key) && !preg_match('/^pm:(vendita|rettifica):[A-Za-z0-9]+$/D', $key)) {
+            throw new BadRequest('La voce mensile si gestisce dal riepilogo dell invito.');
+        }
+    }
+    public function afterRemove(Entity $line, RemoveOptions $options): void
+    {
+        if (preg_match('/^pm:(vendita|rettifica):[A-Za-z0-9]+$/D', (string) $line->get('voceAutomatica'))) {
+            // Keep the user's exclusion on the soft-deleted ledger row, scoped to this invoice.
+            $s = $this->em->getPDO()->prepare('UPDATE invito_a_fatturare_item SET description=? WHERE id=? AND deleted=1');
+            $s->execute([\Espo\Custom\Services\ArielInvitiService::ROW_EXCLUSION_MARKER . "\n" . (string)$line->get('description'), $line->getId()]);
+        }
+        $this->refresh($line);
+    }
     private function refresh(Entity $line): void
     {
         $i=$this->em->getEntityById('InvitoAFatturare',$line->get('invitoId'));

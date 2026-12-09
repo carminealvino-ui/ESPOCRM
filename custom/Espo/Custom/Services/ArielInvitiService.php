@@ -8,6 +8,7 @@ use Espo\Core\Exceptions\BadRequest;
 
 class ArielInvitiService
 {
+    public const ROW_EXCLUSION_MARKER = '[ESCLUSA-MANUALMENTE-DA-INVITO]';
     public function __construct(private EntityManager $em) {}
     public function isAriel(Entity $entity): bool
     {
@@ -148,6 +149,18 @@ class ArielInvitiService
                     }
                 }
             }
+        }
+        // A removed monthly component must not be recreated by subsequent draft saves.
+        // Only explicit user removals carry this marker; automatic reconciliation removals do not.
+        if (!$i->isNew()) {
+            $s = $this->em->getPDO()->prepare('SELECT voce_automatica,name FROM invito_a_fatturare_item WHERE invito_id=? AND deleted=1 AND description LIKE ?');
+            $s->execute([$i->getId(), self::ROW_EXCLUSION_MARKER . '%']);
+            $excluded = [];
+            foreach ($s->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                $excluded[$row['voce_automatica']] = true;
+                $details[] = 'Esclusa manualmente da questo invito: ' . $row['name'];
+            }
+            $events = array_values(array_filter($events, fn($event) => !isset($excluded['pm:' . $event['kind'] . ':' . $event['quoteId']])));
         }
         usort($events,fn($a,$b)=>[$a['date'],$a['quoteId'],$a['kind']] <=> [$b['date'],$b['quoteId'],$b['kind']]);
         foreach ($events as $event) {
