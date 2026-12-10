@@ -30,6 +30,7 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
      */
     private const BLOCKED_POPUP_ENTITY_TYPES = [
         'Disponibilita',
+        'Meeting',
     ];
 
     /**
@@ -41,6 +42,16 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
         'Call' => ['Planned'],
         'Task' => ['Not Started', 'Started'],
     ];
+
+    /** @var array<string, true>|null */
+    private ?array $historicalAppointmentPopupExclusions = null;
+
+    /** @return array<string, true> */
+    private function historicalAppointmentPopupExclusions(): array
+    {
+        return $this->historicalAppointmentPopupExclusions ??=
+            array_fill_keys(require __DIR__ . '/historical-appointment-popup-exclusions.php', true);
+    }
 
     public function __construct(
         private Config $config,
@@ -57,6 +68,10 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
      */
     public function get(User $user): array
     {
+        // Gli "Impegni" (Meeting) non devono generare popup:
+        // appena scadono li esitiamo automaticamente come Svolti (Held).
+        $this->autoCompleteDueMeetings($user);
+
         $items = [];
 
         try {
@@ -247,6 +262,11 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
             );
         }
 
+        // Meeting gestiti da autoCompleteDueMeetings(): niente popup.
+        if ($entityType === Meeting::ENTITY_TYPE) {
+            return [];
+        }
+
         $collection = $this->entityManager
             ->getRDBRepository($entityType)
             ->select($this->getPastPlannedSelectFields($entityType, $dateField))
@@ -268,6 +288,58 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
         }
 
         return $resultList;
+    }
+
+    private function autoCompleteDueMeetings(User $user): void
+    {
+        if (!$this->entityManager->hasRepository(Meeting::ENTITY_TYPE)) {
+            return;
+        }
+
+        $userId = $user->getId();
+        $now = (new DateTime())->format(DateTimeUtil::SYSTEM_DATE_TIME_FORMAT);
+
+        try {
+            $collection = $this->entityManager
+                ->getRDBRepository(Meeting::ENTITY_TYPE)
+                ->select(['id', 'status', 'dateStart', 'assignedUserId'])
+                ->where([
+                    'status' => ['Planned'],
+                    'dateStart<=' => $now,
+                    'assignedUserId' => $userId,
+                ])
+                ->order('dateStart', 'ASC')
+                ->limit(0, 100)
+                ->find();
+        } catch (Throwable $e) {
+            $this->log->error('PopupNotificationsProvider autoCompleteDueMeetings query failed: ' . $e->getMessage(), [
+                'exception' => $e,
+            ]);
+
+            return;
+        }
+
+        foreach ($collection as $meeting) {
+            try {
+                if (!$this->userCanSeeActivity($meeting, $userId)) {
+                    continue;
+                }
+
+                if ((string) $meeting->get('status') !== 'Planned') {
+                    continue;
+                }
+
+                $meeting->set('status', 'Held');
+                $this->entityManager->saveEntity($meeting, [
+                    'silent' => true,
+                ]);
+            } catch (Throwable $e) {
+                $this->log->error('PopupNotificationsProvider autoCompleteDueMeetings save failed: ' . $e->getMessage(), [
+                    'meetingId' => $meeting->getId(),
+                    'exception' => $e,
+                ]);
+            }
+        }
     }
 
     /**
@@ -295,6 +367,7 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
                 'status' => $statusList,
                 'assignedUserId' => $userId,
                 'dateStart<=' => $popupCutoff,
+                'id!=' => array_keys($this->historicalAppointmentPopupExclusions()),
             ])
             ->order('dateStart', 'DESC')
             ->limit(0, 80)
@@ -316,6 +389,7 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
                 ->where([
                     'status' => $statusList,
                     'dateStart<=' => $popupCutoff,
+                    'id!=' => array_keys($this->historicalAppointmentPopupExclusions()),
                 ])
                 ->order('dateStart', 'DESC')
                 ->limit(0, 80)
@@ -355,6 +429,8 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
         try {
             $pdo = $this->entityManager->getPDO();
             $statusPlaceholders = implode(',', array_fill(0, count($statusList), '?'));
+            $excluded = array_keys($this->historicalAppointmentPopupExclusions());
+            $excludedPlaceholders = implode(',', array_fill(0, count($excluded), '?'));
             $sql = "SELECT a.id
                 FROM appuntamento a
                 INNER JOIN entity_user eu
@@ -365,10 +441,11 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
                 WHERE a.deleted = 0
                   AND a.status IN ({$statusPlaceholders})
                   AND a.date_start <= ?
+                  AND a.id NOT IN ({$excludedPlaceholders})
                 ORDER BY a.date_start DESC
                 LIMIT 80";
 
-            $params = array_merge([$userId], $statusList, [$popupCutoff]);
+            $params = array_merge([$userId], $statusList, [$popupCutoff], $excluded);
             $stmt = $pdo->prepare($sql);
             $stmt->execute($params);
 
@@ -529,6 +606,10 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
             return true;
         }
 
+        if (isset($this->historicalAppointmentPopupExclusions()[$entity->getId()])) {
+            return false;
+        }
+
         $dateStart = $entity->get('dateStart');
 
         if (!$dateStart) {
@@ -551,6 +632,13 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
 
         if ($entityType && in_array($entityType, self::BLOCKED_POPUP_ENTITY_TYPES, true)) {
             return false;
+        }
+
+        // Core reminders can still include Deferred tasks. Apply the same status
+        // policy as overdue/custom reminders before returning the popup queue.
+        if ($entityType === 'Task' && $entityId) {
+            $entity = $this->entityManager->getEntityById('Task', $entityId);
+            return $entity && $this->isPlannedActivity($entity);
         }
 
         if ($entityType === 'Call' && $entityId) {
@@ -622,6 +710,10 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
             return true;
         }
 
+        if (isset($this->historicalAppointmentPopupExclusions()[$data->id ?? ''])) {
+            return false;
+        }
+
         $dateStart = $data->attributes->dateStart ?? null;
 
         if (!$dateStart) {
@@ -685,7 +777,8 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
 
     private function compareItems(Item $a, Item $b): int
     {
-        $dateCompare = $this->getItemSortTimestamp($b) <=> $this->getItemSortTimestamp($a);
+        // Prima la scadenza più vecchia: la UI presenta un solo promemoria alla volta.
+        $dateCompare = $this->getItemSortTimestamp($a) <=> $this->getItemSortTimestamp($b);
 
         if ($dateCompare !== 0) {
             return $dateCompare;
