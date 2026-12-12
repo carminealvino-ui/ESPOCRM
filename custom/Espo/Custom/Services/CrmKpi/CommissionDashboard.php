@@ -454,7 +454,7 @@ class CommissionDashboard
         $brandEntity=$brand ? $this->entityById('ProductBrand',$brand) : null;
         return (object)['from'=>$from,'to'=>$to,'today'=>$today,'brandName'=>$brandEntity?->get('name'),
             'liquidation'=>array_merge($this->paymentSummary($user,$quoteMap,$invoices,$excluded,$today),$this->reversalSummary($user,$quoteMap,$invoices)),'report'=>$report,'reportGroups'=>$reportGroups,
-            'periodFunnel'=>$this->periodFunnel($user,$quoteMap,$funnelFrom,$funnelTo),'funnelPeriod'=>['period'=>$funnelPeriod,'from'=>$funnelFrom,'to'=>$funnelTo],'lifetimeFunnel'=>$this->lifetimeFunnel($user,$quoteMap,$invoices,$today),'openFunnel'=>$this->openFunnel($user,$brand,$quoteMap,$invoices),'metrics'=>$b,'groups'=>$groups,'forecast'=>array_values($forecast),'forecastMissingDates'=>$missing,
+            'periodFunnel'=>$this->periodFunnel($user,$quoteMap,$funnelFrom,$funnelTo),'funnelPeriod'=>['period'=>$funnelPeriod,'from'=>$funnelFrom,'to'=>$funnelTo],'lifetimeFunnel'=>$this->lifetimeFunnel($user,$quoteMap,$invoices,$today),'openFunnel'=>$this->openFunnel($user,$brand,$quoteMap,$invoices),'metrics'=>$b,'groups'=>$groups,'forecast'=>$this->expectedInvitations($forecast,$invoices),'forecastMissingDates'=>$missing,
             'monthlyPreviewAvailable'=>$user->isAdmin(),
             'monthlyManualReview'=>count($manualMonthly),
             'reconciliationCents'=>$b['netti']['cents']-$b['maturate']['cents']-$b['daMaturare']['cents']-$b['mensili']['cents']-$b['inesigibili']['cents']];
@@ -837,6 +837,31 @@ class CommissionDashboard
             if ($available) $this->addMetric($metrics,$groups,$category,'disponibili',$available,$row);
         }
         return ['metrics'=>$metrics,'groups'=>$groups,'snapshot'=>$snapshot];
+    }
+
+    /** Display forecasts/drafts only; finalized unpaid amounts still contribute to receivables above. */
+    private function expectedInvitations(array $forecast, array $invoices): array
+    {
+        $result = [];
+        foreach ($forecast as $entry) {
+            $rows = $entry['allRecords'] ?? $entry['records'];
+            $kept = array_values(array_filter($rows, function (array $row) use ($invoices): bool {
+                if (empty($row['actualInvoice'])) return true;
+                $invoice = $invoices[$row['invoiceId'] ?? ''] ?? null;
+                return !$invoice || !in_array($invoice->get('stato'), ['Definitivo', 'Pagato'], true);
+            }));
+            if (!$kept) continue;
+            if (count($kept) === count($rows)) { $result[] = $entry; continue; }
+            // A supplier/day can contain both a finalized invoice and draft/estimated rows.
+            // Rebuild every displayed subtotal so no finalized amount remains in that bucket.
+            $rebuilt = [];
+            foreach ($kept as $row) $this->forecastAdd($rebuilt, $entry['supplierId'], $entry['date'],
+                'Inviti attesi · '.$entry['date'], $this->cents($row['amount']), $row);
+            $bucket = array_values($rebuilt)[0];
+            foreach (['supplierName', 'overdue', 'settlement'] as $field) if (array_key_exists($field, $entry)) $bucket[$field] = $entry[$field];
+            $result[] = $bucket;
+        }
+        return $result;
     }
 
     private function arielForecastEventDate(Entity $quote): ?string
