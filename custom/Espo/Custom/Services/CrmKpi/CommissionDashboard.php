@@ -215,10 +215,11 @@ class CommissionDashboard
             $state=$p->get('statoProvvigione'); $isAriel=$this->ariel->isAriel($p);
             $monthly=$this->ariel->monthlyOnly($p);
             $due=$this->workflow->dueDate($p);
-            // Planned installation is enough to estimate a payment date; maturity is a separate condition.
+            // A qualifying deposit/accepted cession matures before installation.
+            // Future installation remains a forecast fallback for commissions not yet matured.
             if ($isAriel) {
-                $plannedInstallation=ArielInvoicePolicy::date($q->get('dataInstallazione')) ?: ArielInvoicePolicy::date($q->get('dataAttivazione'));
-                if ($plannedInstallation) $due=ArielInvoicePolicy::calendar(substr($plannedInstallation,0,7).'-01')['arielDataPagamentoPrevista'];
+                $forecastEventDate = $this->arielForecastEventDate($q);
+                if ($forecastEventDate) $due=ArielInvoicePolicy::calendar(substr($forecastEventDate,0,7).'-01')['arielDataPagamentoPrevista'];
                 else $due=ArielInvoicePolicy::date($p->get('dataLiquidazionePrevista')) ?: $due;
             }
             $row=$this->row($p,'Provvigione',$due);
@@ -273,14 +274,13 @@ class CommissionDashboard
             if (!$isAriel && !$mature) continue;
             if (!$isAriel && !$due) { $missing++; continue; }
             if ($isAriel) {
-                // Payment forecast follows installation, not deposit/contract maturity.
-                $installation=ArielInvoicePolicy::date($q->get('dataInstallazione')) ?: ArielInvoicePolicy::date($q->get('dataAttivazione'));
-                if (!$installation) continue;
-                $month=substr($installation,0,7).'-01';
+                $eventDate=$this->arielForecastEventDate($q);
+                if (!$eventDate) continue;
+                $month=substr($eventDate,0,7).'-01';
                 $calendar=ArielInvoicePolicy::calendar($month);
                 $date=$calendar['arielDataCaricamento'];
-                $row['date']=$installation;
-                $row['status']='Installazione '.$installation.' · pagamento previsto '.$calendar['arielDataPagamentoPrevista'];
+                $row['date']=$eventDate;
+                $row['status']=($this->ariel->maturity($q) ? 'Maturazione ' : 'Installazione prevista ').$eventDate.' · pagamento previsto '.$calendar['arielDataPagamentoPrevista'];
                 $label='Competenza '.substr($month,0,7).' · caricamento '.$date;
             } else {
                 $date=$due;
@@ -438,9 +438,9 @@ class CommissionDashboard
             if (!$item || in_array($item['bucket'],['recessi','finanziamentiRifiutati'],true)) continue;
             $q=$item['entity'];
             if ($q->get('status')==='Invalido' || in_array($q->get('statoContratto'),['Recesso','Annullato'],true)) continue;
-            $installation=ArielInvoicePolicy::date($q->get('dataInstallazione')) ?: ArielInvoicePolicy::date($q->get('dataAttivazione'));
+            $eventDate=$this->arielForecastEventDate($q);
             $due=$this->ariel->isAriel($p)
-                ? ($installation ? ArielInvoicePolicy::calendar(substr($installation,0,7).'-01')['arielDataPagamentoPrevista'] : ArielInvoicePolicy::date($p->get('dataLiquidazionePrevista')))
+                ? ($eventDate ? ArielInvoicePolicy::calendar(substr($eventDate,0,7).'-01')['arielDataPagamentoPrevista'] : ArielInvoicePolicy::date($p->get('dataLiquidazionePrevista')))
                 : $this->workflow->dueDate($p);
             if ($due) continue;
             $amount=$this->cents($p->get('importoConsolidato') ?? $p->get('importo'))-$this->cents($p->get('importoPagatoInviti'));
@@ -837,6 +837,13 @@ class CommissionDashboard
             if ($available) $this->addMetric($metrics,$groups,$category,'disponibili',$available,$row);
         }
         return ['metrics'=>$metrics,'groups'=>$groups,'snapshot'=>$snapshot];
+    }
+
+    private function arielForecastEventDate(Entity $quote): ?string
+    {
+        return $this->ariel->maturity($quote)
+            ?: ArielInvoicePolicy::date($quote->get('dataInstallazione'))
+            ?: ArielInvoicePolicy::date($quote->get('dataAttivazione'));
     }
 
     private function forecastAdd(array &$forecast,string $supplier,string $date,string $label,int $amount,array $row): void
