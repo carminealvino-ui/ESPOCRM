@@ -49,7 +49,7 @@ define('custom:views/calendar/calendar', [
                 (info.event.backgroundColor || window.getComputedStyle(info.el).backgroundColor);
             const isInstallationReminder = /^Verifica installazione(?: del \d{2}\/\d{2}\/\d{4})?:/i.test(info.event.title || '');
             const isCompleted = info.event.extendedProps?.status === 'Completed';
-            const color = !isRow && isInstallationReminder ?
+            const color = !isRow && isInstallationReminder && info.event.extendedProps?.scope !== 'Task' ?
                 (isCompleted ? '#303840' : '#ffffff') : this.getContrastTextColor(background);
             [info.el, ...info.el.querySelectorAll('.fc-event-main, .fc-event-time, .fc-event-title, .fc-list-event-title, .fc-list-event-time, a')]
                 .forEach(element => element.style.setProperty('color', color, 'important'));
@@ -73,7 +73,20 @@ define('custom:views/calendar/calendar', [
                 event.borderColor = '#ffdf00';
                 event.textColor = '#303840';
             }
+            if (source.scope === 'Task' && source.status === 'Completed' && !/^✓\s/.test(event.title)) {
+                event.title = '✓ ' + event.title;
+            }
             return event;
+        },
+
+        applyTaskColors: function (events, colors) {
+            events.forEach(event => {
+                const id = event.recordId || String(event.id).replace(/^Task-/, '');
+                if (event.scope !== 'Task' || !Object.prototype.hasOwnProperty.call(colors || {}, id)) return;
+                const color = colors[id];
+                event.color = event.backgroundColor = event.borderColor = color;
+                event.textColor = this.getContrastTextColor(color);
+            });
         },
 
         applyBusinessMeetingColors: function (events, colors) {
@@ -107,6 +120,7 @@ define('custom:views/calendar/calendar', [
                 Espo.Ajax.getRequest('WorkingTimeCalendar/action/weekEvents', {userId: userId, from: start, to: end})
                     .then(result => {
                         this.applyBusinessMeetingColors(events, result.meetingColors);
+                        this.applyTaskColors(events, result.taskColors);
                         if (!showAvailability) { callback(events); return; }
                         const dates = new Set(result.managedDates);
                         const dayOf = event => event.dateStartDate || moment(event.start).tz('Europe/Rome').format('YYYY-MM-DD');
@@ -145,7 +159,10 @@ define('custom:views/calendar/calendar', [
                     from: moment.utc(from).tz('Europe/Rome').format('YYYY-MM-DD'),
                     to: moment.utc(to).tz('Europe/Rome').format('YYYY-MM-DD')
                 }).then(result => {
-                    result.users.forEach(user => this.applyBusinessMeetingColors(original, user.meetingColors));
+                    result.users.forEach(user => {
+                        this.applyBusinessMeetingColors(original, user.meetingColors);
+                        this.applyTaskColors(original, user.taskColors);
+                    });
                     if (!this.enabledScopeList.includes('Disponibilita')) { callback(original); return; }
                     const datesByUser = new Map(result.users.map(user => [user.userId, new Set(user.managedDates)]));
                     const events = original.filter(event => {

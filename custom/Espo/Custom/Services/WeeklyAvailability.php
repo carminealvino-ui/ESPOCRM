@@ -491,8 +491,52 @@ class WeeklyAvailability
                 }
             }
         }
-        return ['events' => $events, 'managedDates' => $managedDates, 'brands' => $brands, 'brandColors' => $brandColors, 'meetingColors' => $meetingColors,
+        $taskColors = [];
+        if ($this->acl->checkScope('Task', 'read')) {
+            $utc = new \DateTimeZone('UTC');
+            $dates = [['dateEnd>=' => $start->setTimezone($utc)->format('Y-m-d H:i:s'),
+                'dateEnd<' => $end->setTimezone($utc)->format('Y-m-d H:i:s')]];
+            if ($this->entityManager->getDefs()->getEntity('Task')->hasAttribute('dateEndDate')) {
+                $dates[] = ['dateEndDate>=' => $start->format('Y-m-d'), 'dateEndDate<' => $end->format('Y-m-d')];
+            }
+            foreach ($this->entityManager->getRDBRepository('Task')->where(['OR' => $dates])->find() as $task) {
+                if (!$this->acl->checkEntity($task, 'read')) continue;
+                $ids = [$task->get('assignedUserId')];
+                if ($task->hasRelation('collaborators')) $ids = array_merge($ids, $task->getLinkMultipleIdList('collaborators'));
+                if (!in_array($userId, $ids, true)) continue;
+                $taskColors[$task->getId()] = $this->taskCalendarColor($task);
+            }
+        }
+        return ['events' => $events, 'managedDates' => $managedDates, 'brands' => $brands, 'brandColors' => $brandColors, 'meetingColors' => $meetingColors, 'taskColors' => $taskColors,
             'rules' => $rules, 'appointmentAvailability' => $appointmentAvailability];
+    }
+
+    private function taskCalendarColor(\Espo\ORM\Entity $task): string
+    {
+        if ($task->get('privato')) return '#ffdf00';
+        $queue = [[$task, 0]]; $seen = [];
+        while ($queue) {
+            [$record, $depth] = array_shift($queue);
+            $key = $record->getEntityType() . ':' . $record->getId();
+            if (isset($seen[$key])) continue;
+            $seen[$key] = true;
+            $supplier = $record->getEntityType() === 'FornitorePartner' ? $record : null;
+            if (!$supplier && $record->get('fornitorePartnerId')) {
+                $supplier = $this->entityManager->getEntityById('FornitorePartner', $record->get('fornitorePartnerId'));
+            }
+            if ($supplier && $this->acl->checkEntity($supplier, 'read') && preg_match('/^#[0-9a-f]{6}$/iD', (string)$supplier->get('color'))) return $supplier->get('color');
+            if ($depth >= 4) continue;
+            $links = [[$record->get('parentType'), $record->get('parentId')],
+                ['Opportunity', $record->get('opportunitaId') ?: $record->get('opportunityId')],
+                ['Appuntamento', $record->get('appuntamentoId')],
+                ['ProductBrand', $record->get('productBrandId')]];
+            foreach ($links as [$type, $id]) {
+                if (!$type || !$id || !$this->acl->checkScope($type, 'read')) continue;
+                $parent = $this->entityManager->getEntityById($type, $id);
+                if ($parent && $this->acl->checkEntity($parent, 'read')) $queue[] = [$parent, $depth + 1];
+            }
+        }
+        return '#b8a9d9'; // Business task without a supplier relation: keep a neutral business color.
     }
 
     private function recordBrandId(\Espo\ORM\Entity $record): string
