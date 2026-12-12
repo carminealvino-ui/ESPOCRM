@@ -4,272 +4,165 @@ define('custom:views/notification/badge', ['views/notification/badge'], function
 
     const Parent = BadgeModule.default || BadgeModule;
 
-    return class QueuedNotificationBadgeView extends Parent {
+    /** Un promemoria aperto alla volta, in ordine di scadenza. */
+    return class PopupNotificationBadgeView extends Parent {
 
-        setup() {
-            super.setup();
+        afterRender() {
+            this.wipeCollapsedOncePerSession();
+            if (!this.reminderQueueListener) {
+                this.reminderQueueListener = event => this.advanceReminderQueue(event.detail || {});
+                window.addEventListener('crm:reminder-next', this.reminderQueueListener);
+                this.once('remove', () => window.removeEventListener('crm:reminder-next', this.reminderQueueListener));
+            }
 
-            this.popupDisplayQueue = [];
-            this.popupDisplayActive = false;
-            this.shownEntityKeys = {};
-        }
-
-        getPopupNotificationView(id) {
-            return this.getView('popup-' + id);
+            if (typeof Parent.prototype.afterRender === 'function') {
+                Parent.prototype.afterRender.call(this);
+            }
         }
 
         getCollapsedStorageKey(id) {
             return 'popupNotificationCollapsed-' + id;
         }
 
-        markPopupRemoved(id) {
-            const index = this.shownNotificationIds.indexOf(id);
-
-            if (index > -1) {
-                this.shownNotificationIds.splice(index, 1);
+        getDeferredReminders() {
+            try {
+                return JSON.parse(sessionStorage.getItem('crmPopupDeferredV1') || '{}') || {};
             }
-
-            const entityKey = this.getEntityKeyFromPopupId(id);
-
-            if (entityKey) {
-                delete this.shownEntityKeys[entityKey];
+            catch (e) {
+                return {};
             }
-
-            if (this.shownNotificationIds.length === 0) {
-                this.$popupContainer.addClass('hidden');
-            }
-
-            this.closedNotificationIds.push(id);
         }
 
-        checkBypass() {
-            const last = this.getRouter().getLast() || {};
-            const pageAction = (last.options || {}).page || null;
+        setDeferredReminder(id, until) {
+            if (!id) return;
+            const deferred = this.getDeferredReminders();
+            deferred[id] = until;
+            try {
+                sessionStorage.setItem('crmPopupDeferredV1', JSON.stringify(deferred));
+            }
+            catch (e) {
+                // La coda continua a funzionare nella pagina corrente.
+                this.memoryDeferredReminders = deferred;
+            }
+        }
 
-            if (
-                last.controller === 'Admin' &&
-                last.action === 'page' &&
-                ['upgrade', 'extensions'].includes(pageAction)
-            ) {
+        async showPopupNotification(type, item, isNotFirstCheck = false) {
+            if (type !== 'event') return super.showPopupNotification(type, item, isNotFirstCheck);
+            const id = String(item.id || item.notificationId || '');
+            if (this.reminderPopupOpening || (this.activeReminderId && this.activeReminderId !== id)) return;
+            const visible = (this.shownNotificationIds || []).some(fullId =>
+                String(fullId).startsWith('event_') && this.getPopupNotificationView(fullId));
+            if (visible) return;
+            this.activeReminderId = id;
+            this.reminderPopupOpening = true;
+            try {
+                await super.showPopupNotification(type, item, isNotFirstCheck);
+            } catch (error) {
+                if (this.activeReminderId === id) this.activeReminderId = null;
+                throw error;
+            } finally {
+                this.reminderPopupOpening = false;
+            }
+        }
+
+        advanceReminderQueue(detail) {
+            const id = String(detail.id || this.activeReminderId || '');
+            if (this.activeReminderId && id !== this.activeReminderId) return;
+            if (detail.kind === 'opportunity-pending') {
+                this.pendingOpportunityReminderId = id;
+                return;
+            }
+            if (detail.kind === 'opportunity-save-failed') {
+                if (this.pendingOpportunityReminderId === id) this.pendingOpportunityReminderId = null;
+                return;
+            }
+            if (this.pendingOpportunityReminderId) {
+                if (this.pendingOpportunityReminderId !== id) return;
+                this.pendingOpportunityReminderId = null;
+            }
+            if (id) {
+                // Nascondi rinvia la sola visualizzazione; non cambia la scadenza CRM.
+                this.setDeferredReminder(id, Date.now() + (detail.kind === 'completed' ? 60000 : 30 * 60000));
+            }
+            this.activeReminderId = null;
+            this.fetchNextPopupNotification();
+        }
+
+        wipeCollapsedOncePerSession() {
+            const flag = 'espoPopupCollapsedWipedSessionV5';
+
+            try {
+                if (sessionStorage.getItem(flag) === '1') {
+                    return;
+                }
+            }
+            catch (e) {
+                // sessionStorage non disponibile: wipe comunque una volta
+            }
+
+            this.wipeAllCollapsedPopupState();
+
+            try {
+                sessionStorage.setItem(flag, '1');
+            }
+            catch (e2) {
+                // ignore
+            }
+        }
+
+        wipeAllCollapsedPopupState() {
+            const markers = [
+                'popupNotificationCollapsed-',
+                'messageClosePopupNotificationId',
+                'messageCollapsePopupNotificationId',
+                'messageExpandPopupNotificationId',
+            ];
+
+            const toRemove = [];
+
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+
+                if (!key) {
+                    continue;
+                }
+
+                for (let m = 0; m < markers.length; m++) {
+                    if (key.indexOf(markers[m]) !== -1) {
+                        toRemove.push(key);
+                        break;
+                    }
+                }
+            }
+
+            toRemove.forEach(key => {
+                try {
+                    localStorage.removeItem(key);
+                }
+                catch (e) {
+                    // ignore
+                }
+            });
+
+            if (toRemove.length) {
+                console.info('[popup] wiped collapsed/close keys:', toRemove.length);
+            }
+        }
+
+        shouldPollGroupedPopupNotifications() {
+            const eventMeta = (this.popupNotificationsData && this.popupNotificationsData.event) || {};
+
+            if (eventMeta.useWebSocket === false) {
                 return true;
             }
 
-            return false;
-        }
-
-        collapsePopupNotification(id, silent = false) {
-            const view = this.getPopupNotificationView(id);
-
-            if (!view) {
-                return;
-            }
-
-            if (!silent || !view.isCollapsed) {
-                this.modalBarProvider.get()?.addModalView(view, {
-                    title: view.getTitle() ?? this.translate('Notification'),
-                });
-            }
-
-            if (silent) {
-                view.makeCollapsed();
-
-                return;
-            }
-
-            localStorage.setItem('messageCollapsePopupNotificationId', id);
-            this.getStorage().set('state', this.getCollapsedStorageKey(id), true);
-        }
-
-        getPopupSortDate(data) {
-            const notificationData = data.data || {};
-            const dateField = notificationData.dateField || 'dateStart';
-            const attributes = notificationData.attributes || {};
-
-            return attributes[dateField] || attributes.dateStart || '';
-        }
-
-        sortPopupItems(items) {
-            return items.slice().sort((a, b) => {
-                return this.getPopupSortDate(a).localeCompare(this.getPopupSortDate(b));
-            });
-        }
-
-        buildEntityKey(data) {
-            const notificationData = data.data || {};
-            const entityType = notificationData.entityType || '';
-            const entityId = notificationData.id || '';
-
-            if (!entityType || !entityId) {
-                return null;
-            }
-
-            return entityType + ':' + entityId;
-        }
-
-        buildStablePopupId(name, data) {
-            const notificationId = data.id || null;
-
-            if (notificationId) {
-                return name + '_' + notificationId;
-            }
-
-            const notificationData = data.data || {};
-            const entityType = notificationData.entityType || '';
-            const entityId = notificationData.id || '';
-
-            if (entityType && entityId) {
-                return name + '__' + entityType + '__' + entityId;
-            }
-
-            return name + '_anon_' + this.lastId++;
-        }
-
-        getEntityKeyFromPopupId(id) {
-            const parts = (id || '').split('__');
-
-            if (parts.length !== 3) {
-                return null;
-            }
-
-            return parts[1] + ':' + parts[2];
-        }
-
-        buildPopupQueueKey(name, data) {
-            return this.buildStablePopupId(name, data);
-        }
-
-        enqueuePopupNotification(name, data, isNotFirstCheck = false) {
-            const id = this.buildStablePopupId(name, data);
-            const entityKey = this.buildEntityKey(data);
-            const notificationId = data.id || null;
-
-            if (this.shownNotificationIds.includes(id)) {
-                const notificationView = this.getPopupNotificationView(id);
-
-                if (notificationView) {
-                    notificationView.trigger('update-data', data.data);
-                }
-
-                return;
-            }
-
-            if (entityKey && this.shownEntityKeys[entityKey]) {
-                return;
-            }
-
-            if (notificationId && this.closedNotificationIds.includes(notificationId)) {
-                return;
-            }
-
-            if (this.closedNotificationIds.includes(id)) {
-                return;
-            }
-
-            const key = this.buildPopupQueueKey(name, data);
-            const existsInQueue = this.popupDisplayQueue.some(item => item.key === key);
-
-            if (existsInQueue) {
-                return;
-            }
-
-            this.popupDisplayQueue.push({
-                key: key,
-                name: name,
-                data: data,
-                isNotFirstCheck: isNotFirstCheck,
-            });
-
-            this.popupDisplayQueue.sort((a, b) => {
-                return this.getPopupSortDate(a.data).localeCompare(this.getPopupSortDate(b.data));
-            });
-
-            this.processPopupDisplayQueue();
-        }
-
-        onPopupDisplayFinished() {
-            this.popupDisplayActive = false;
-            this.processPopupDisplayQueue();
-        }
-
-        processPopupDisplayQueue() {
-            if (this.popupDisplayActive || !this.popupDisplayQueue.length) {
-                return;
-            }
-
-            const item = this.popupDisplayQueue.shift();
-
-            this.popupDisplayActive = true;
-
-            this.displayPopupNotificationNow(item.name, item.data, item.isNotFirstCheck)
-                .catch(() => {
-                    this.onPopupDisplayFinished();
-                });
-        }
-
-        showPopupNotification(name, data, isNotFirstCheck = false) {
-            this.enqueuePopupNotification(name, data, isNotFirstCheck);
-        }
-
-        async displayPopupNotificationNow(name, data, isNotFirstCheck = false) {
-            const viewName = this.popupNotificationsData[name].view;
-
-            if (!viewName) {
-                this.onPopupDisplayFinished();
-
-                return;
-            }
-
-            const id = this.buildStablePopupId(name, data);
-            const entityKey = this.buildEntityKey(data);
-
-            this.shownNotificationIds.push(id);
-
-            if (entityKey) {
-                this.shownEntityKeys[entityKey] = true;
-            }
-
-            const view = await this.createView('popup-' + id, viewName, {
-                notificationData: data.data ?? {},
-                notificationId: data.id,
-                id: id,
-                isFirstCheck: !isNotFirstCheck,
-                onCollapse: () => {
-                    this.collapsePopupNotification(id);
-                },
-                onExpand: () => {
-                    this.expandPopupNotification(id);
-                },
-            });
-
-            this.$popupContainer.removeClass('hidden');
-
-            this.listenTo(view, 'remove', () => {
-                this.markPopupRemoved(id);
-
-                localStorage.setItem('messageClosePopupNotificationId', id);
-                this.onPopupDisplayFinished();
-            });
-
-            await view.render();
-
-            if (data.id && this.getStorage().get('state', this.getCollapsedStorageKey(id))) {
-                this.collapsePopupNotification(id, true);
-            }
+            return !this.useWebSocket;
         }
 
         checkGroupedPopupNotifications() {
-            if (!this.checkBypass()) {
-                Espo.Ajax.getRequest('PopupNotification/action/grouped')
-                    .then(result => {
-                        for (const type in result) {
-                            const list = this.sortPopupItems(result[type] || []);
+            this.fetchNextPopupNotification();
 
-                            list.forEach(item => this.enqueuePopupNotification(type, item));
-                        }
-                    });
-            }
-
-            if (this.useWebSocket) {
+            if (!this.shouldPollGroupedPopupNotifications()) {
                 return;
             }
 
@@ -277,6 +170,40 @@ define('custom:views/notification/badge', ['views/notification/badge'], function
                 () => this.checkGroupedPopupNotifications(),
                 this.groupedCheckInterval * 1000
             );
+        }
+
+        fetchNextPopupNotification() {
+            if (this.checkBypass() || this.reminderRequestInFlight || this.pendingOpportunityReminderId || this.activeReminderId || this.reminderPopupOpening) return;
+            this.reminderRequestInFlight = true;
+
+            Espo.Ajax.getRequest('PopupNotification/action/grouped')
+                .then(result => {
+                    // Anche una richiesta iniziata prima del salvataggio deve attendere l'opportunità.
+                    if (this.pendingOpportunityReminderId) return;
+                    const items = [];
+                    Object.keys(result || {}).forEach(type => {
+                        (result[type] || []).forEach(item => {
+                            if (item) items.push({type, item, id: String(item.id || item.notificationId || '')});
+                        });
+                    });
+                    // The visible popup owns the slot until its explicit completion/hide event.
+                    if (this.activeReminderId || this.reminderPopupOpening) return;
+
+                    const now = Date.now();
+                    const deferred = Object.assign({}, this.getDeferredReminders(), this.memoryDeferredReminders || {});
+                    const next = items.find(entry => !entry.id || !deferred[entry.id] || deferred[entry.id] <= now);
+                    if (!next) return;
+
+                    this.activeReminderId = next.id;
+                    const fullId = next.type + '_' + next.id;
+                    const closedIndex = this.closedNotificationIds.indexOf(fullId);
+                    if (closedIndex !== -1) this.closedNotificationIds.splice(closedIndex, 1);
+                    return this.showPopupNotification(next.type, next.item, true);
+                })
+                .catch(err => console.error('PopupNotification/action/grouped failed', err))
+                .finally(() => {
+                    this.reminderRequestInFlight = false;
+                });
         }
     };
 });
