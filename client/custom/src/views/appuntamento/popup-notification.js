@@ -103,7 +103,7 @@ define('custom:views/appuntamento/popup-notification', [
             layoutName: 'detailEsitoPopup',
             isComplete: function (model) {
                 if (model.get('verificaInstallazioneContratto')) {
-                    return ['Installato', 'Rinviato'].includes(model.get('esitoVerificaInstallazione'));
+                    return ['Installato', 'Rinviato', 'Annullato'].includes(model.get('esitoVerificaInstallazione'));
                 }
 
                 const status = model.get('status');
@@ -118,7 +118,7 @@ define('custom:views/appuntamento/popup-notification', [
             incompleteMessage: 'Aggiornare Stato (es. Completato), poi cliccare Salva.',
             getMissingFields: function (model) {
                 if (model.get('verificaInstallazioneContratto')) {
-                    return ['Installato', 'Rinviato'].includes(model.get('esitoVerificaInstallazione')) ?
+                    return ['Installato', 'Rinviato', 'Annullato'].includes(model.get('esitoVerificaInstallazione')) ?
                         [] : ['Esito verifica installazione'];
                 }
 

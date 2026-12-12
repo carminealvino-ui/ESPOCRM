@@ -126,6 +126,15 @@ class QuoteInstallazioneVerificaTaskSync
             return;
         }
 
+        // Cancelling the installation check only closes the reminder, never the contract.
+        // It must also work when the source contract is already invalid or unavailable.
+        if ($esito === 'Annullato') {
+            $task->set('status', 'Canceled');
+            $this->entityManager->saveEntity($task, ['silent' => true, 'skipHooks' => true]);
+            $this->clearPopupReminders((string) $task->getId());
+            return;
+        }
+
         $quote = $this->resolveQuoteFromTask($task);
 
         if (!$quote) {
