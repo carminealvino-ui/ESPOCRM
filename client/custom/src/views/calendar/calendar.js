@@ -184,6 +184,18 @@ define('custom:views/calendar/calendar', [
         installWeeklyClick: function () {
             if (!this.calendar || this.weeklyClickCalendar === this.calendar) return;
             this.weeklyClickCalendar = this.calendar;
+            const existingOrder = this.calendar.getOption('eventOrder') || 'start,-duration,allDay,title';
+            const secondaryOrder = typeof existingOrder === 'string' ? existingOrder.split(',') :
+                (Array.isArray(existingOrder) ? existingOrder : [existingOrder]);
+            const availabilityFirst = (a, b) => {
+                const isAvailability = event => !!(event.weeklyAvailability || event.extendedProps?.weeklyAvailability ||
+                    event.scope === 'Disponibilita' || event.extendedProps?.scope === 'Disponibilita');
+                return Number(isAvailability(b)) - Number(isAvailability(a));
+            };
+            this.calendar.setOption('eventOrder', [availabilityFirst, ...secondaryOrder]);
+            // FullCalendar must not move shorter tasks above availability to compact rows.
+            this.calendar.setOption('eventOrderStrict', true);
+
             const originalMount = this.calendar.getOption('eventDidMount');
             this.calendar.setOption('eventDidMount', info => {
                 if (originalMount) originalMount(info);
