@@ -1,16 +1,9 @@
 define('custom:views/invito/record/panels/riepilogo-lordo-v3', ['views/record/panels/bottom'], function (Dep) {
     return Dep.extend({
         template: 'custom:invito/riepilogo-lordo-v3',
-        events: {'click [data-action="openContract"]': function (e) {
-            e.preventDefault(); e.stopPropagation();
-            this.getRouter().navigate('Contratti/view/' + encodeURIComponent(e.currentTarget.dataset.id), {trigger: true});
-        }, 'click [data-action="saveSupplier"]': function (e) { this.saveSupplier(e); }},
+        events: {'click [data-action="saveSupplier"]': function (e) { this.saveSupplier(e); }},
         setup: function () {
             Dep.prototype.setup.call(this);
-            this.addActionHandler('openContract', (event, target) => {
-                event.preventDefault(); event.stopPropagation();
-                this.getRouter().navigate('Contratti/view/' + encodeURIComponent(target.dataset.id), {trigger: true});
-            });
             this.totals = {};
             this.listenTo(this.model, 'sync update-related:righeProvvigionali', this.loadTotals);
             this.wait(this.loadTotals());
