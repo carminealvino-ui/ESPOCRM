@@ -294,6 +294,10 @@ define('custom:views/appuntamento/popup-notification', [
 
         setupTaskDeadline(recordView) {
             const apply = () => {
+                const model = recordView.model;
+                if (model.get('status') === 'Completed' && !model.get('dateCompleted')) {
+                    model.set('dateCompleted', new Date().toISOString().slice(0, 19).replace('T', ' '));
+                }
                 const deferred = recordView.model.get('status') === 'Deferred';
                 if (deferred) recordView.setFieldNotReadOnly('dateEnd');
                 else recordView.setFieldReadOnly('dateEnd');
