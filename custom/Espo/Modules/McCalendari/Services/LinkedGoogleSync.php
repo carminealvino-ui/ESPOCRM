@@ -44,7 +44,57 @@ final class LinkedGoogleSync
             }
             if($apply){if(empty($remote['etag']))throw new RuntimeException('Missing Google version');$headers['If-Match']=$remote['etag'];$res=$this->client->patch($url,['headers'=>$headers,'query'=>['sendUpdates'=>'none'],'json'=>$payload]);if($res->getStatusCode()===412){$counts['providerPriority']++;continue;}if($res->getStatusCode()!==200)throw new RuntimeException('Google linked update failed');$updated=json_decode((string)$res->getBody(),true,512,JSON_THROW_ON_ERROR);if(($updated['id']??null)!==$rid||self::payload($local,$updated,null)!==[])throw new RuntimeException('Google update mismatch');$ref->set('syncFingerprint',self::fingerprint($local));$this->em->saveEntity($ref,['skipHooks'=>true,'silent'=>true]);}
             $counts['updated']++;
-        }return $counts;
+        }
+        if($apply && $type==='Meeting' && ($route['id']??null)==='google-2' && $route['calendar']==='carmine.alvino@gmail.com' && $route['owner']==='67c93e694705fde80'){
+            $counts['privateLinked']=$this->publishPrivate($route,$tokens);
+        }
+        return $counts;
+    }
+
+    private function publishPrivate(array $route, CalendarAccessToken $tokens): int
+    {
+        $owner=$route['owner'];
+        $calendar=$route['calendar'];
+        $cid=substr(hash('sha256','mc-calendar:google:'.$calendar),0,24);
+        $url='https://www.googleapis.com/calendar/v3/calendars/'.rawurlencode($calendar).'/events';
+        $query=$this->em->getPDO()->prepare("SELECT m.id FROM meeting m WHERE m.deleted=0 AND m.privato=1 AND m.status='Planned'
+            AND m.created_by_id=? AND m.assigned_user_id=? AND m.created_at>=?
+            AND NOT EXISTS (SELECT 1 FROM mc_calendar_reference r WHERE r.entity_type='Meeting' AND r.entity_id=BINARY m.id)
+            AND NOT EXISTS (SELECT 1 FROM mc_calendar_profile_outbox o WHERE o.meeting_id=BINARY m.id)");
+        $query->execute([$owner,$owner,'2026-12-13 11:27:00']);
+        $count=0;
+        foreach($query->fetchAll(\PDO::FETCH_COLUMN) as $id){
+            $m=$this->em->getEntityById('Meeting',$id);
+            if(!$m || !$m->get('privato') || !$m->get('name') || $m->get('assignedUserId')!==$owner)continue;
+            $rid=hash('sha256',"private:$calendar:$id");
+            $body=self::payload($m,[],'new');
+            if(!isset($body['start'],$body['end'],$body['summary']))continue;
+            $headers=['Authorization'=>'Bearer '.$tokens->get($route['write'])];
+            $opt=['headers'=>$headers,'query'=>['singleEvents'=>'true','showHiddenInvitations'=>'true','timeMin'=>date(DATE_ATOM,strtotime($m->get('dateStartDate')?:$m->get('dateStart'))-86400),'timeMax'=>date(DATE_ATOM,strtotime($m->get('dateStartDate')?:$m->get('dateStart'))+86400)]];
+            $matches=[];
+            do {
+                $res=$this->client->get($url,$opt);
+                if($res->getStatusCode()!==200)throw new RuntimeException('Private calendar lookup failed');
+                $page=json_decode((string)$res->getBody(),true,512,JSON_THROW_ON_ERROR);
+                foreach($page['items'] as $item)if(self::payload($m,$item,null)===[])$matches[]=$item['id'];
+                $opt['query']['pageToken']=$page['nextPageToken']??null;
+            }while($opt['query']['pageToken']);
+            if($matches && $matches!==[$rid])continue;
+            if(!$matches){
+                $body+=['id'=>$rid,'visibility'=>'private','extendedProperties'=>['private'=>['crmKey'=>$rid]]];
+                $res=$this->client->post($url,['headers'=>$headers,'query'=>['sendUpdates'=>'none'],'json'=>$body]);
+                if($res->getStatusCode()===409)$res=$this->client->get($url.'/'.$rid,['headers'=>$headers]);
+                if(!in_array($res->getStatusCode(),[200,201],true))throw new RuntimeException('Private calendar insert failed');
+                $event=json_decode((string)$res->getBody(),true,512,JSON_THROW_ON_ERROR);
+                if(($event['id']??null)!==$rid || ($event['extendedProperties']['private']['crmKey']??null)!==$rid || self::payload($m,$event,null)!==[])continue;
+            }
+            $link=$this->em->getNewEntity('McCalendarReference');
+            $link->set(['provider'=>'google','sourceId'=>substr(hash('sha256',"mc:sync:google:$cid:$rid"),0,24),'calendarId'=>$cid,
+                'entityType'=>'Meeting','entityId'=>$id,'userId'=>$owner,'remoteEventId'=>$rid,'remoteEventKey'=>hash('sha256',$rid),
+                'sourceDeleted'=>false,'remoteDeleted'=>false,'originatesInCrm'=>1,'syncFingerprint'=>self::fingerprint($m)]);
+            $this->em->saveEntity($link,['skipHooks'=>true,'silent'=>true]);
+            $count++;
+        }
+        return $count;
     }
 }
-
