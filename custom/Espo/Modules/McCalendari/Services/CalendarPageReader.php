@@ -63,7 +63,7 @@ final class CalendarPageReader
         }
 
         $path = '/v1.0/me/calendars/' . rawurlencode($calendarId) . '/calendarView';
-        $query = ['startDateTime' => $from->format(DATE_ATOM), 'endDateTime' => $to->format(DATE_ATOM)];
+        $query = ['startDateTime' => $from->format(DATE_ATOM), 'endDateTime' => $to->format(DATE_ATOM), '$top'=>1000];
         $url = $page ?? ('https://graph.microsoft.com' . $path . '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986));
         $this->assertOutlookUrl($url, $path);
 
@@ -96,12 +96,15 @@ final class CalendarPageReader
 
     private function assertOutlookUrl(string $url, string $expectedPath): void
     {
+        $expected = rawurldecode($expectedPath);
+        $calendar = substr($expected, strlen('/v1.0/me/calendars/'), -strlen('/calendarView'));
+        $allowedPaths = [$expected, "/v1.0/me/calendars('" . str_replace("'", "''", $calendar) . "')/calendarView"];
         $parsed = parse_url($url);
         if (!is_array($parsed) || ($parsed['scheme'] ?? '') !== 'https' ||
             strcasecmp($parsed['host'] ?? '', 'graph.microsoft.com') !== 0 ||
             isset($parsed['user']) || isset($parsed['pass']) || isset($parsed['fragment']) ||
             ($parsed['port'] ?? 443) !== 443 ||
-            rawurldecode($parsed['path'] ?? '') !== rawurldecode($expectedPath)) {
+            !in_array(rawurldecode($parsed['path'] ?? ''), $allowedPaths, true)) {
             throw new RuntimeException('Unexpected Outlook pagination URL.');
         }
     }
