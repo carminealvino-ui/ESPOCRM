@@ -27,7 +27,7 @@ final class LinkedGoogleSync
     public static function fingerprint(object $record): string
     {
         if($record->get('dateStartDate')||$record->get('dateEndDate')){ $record=clone $record; $record->set(['dateStart'=>null,'dateEnd'=>null]); }
-        $fields=['assignedUserId','name','privato','dateStart','dateEnd','status'];if($record->getEntityType()==='Appuntamento')$fields=['assignedUserId','name','dateStart','dateEnd','status'];if($record->get('dateStartDate')||$record->get('dateEndDate'))array_push($fields,'dateStartDate','dateEndDate');return hash('sha256',json_encode(array_map($record->get(...),$fields),JSON_THROW_ON_ERROR));
+        $fields=['assignedUserId','name','privato','dateStart','dateEnd','status'];if($record->getEntityType()==='Appuntamento')unset($fields[2]);if($record->get('dateStartDate')||$record->get('dateEndDate'))array_push($fields,'dateStartDate','dateEndDate');return hash('sha256',json_encode(array_map($record->get(...),$fields),JSON_THROW_ON_ERROR));
     }
     public function run(array $route,CalendarAccessToken $tokens,bool $apply=true): array
     {
@@ -36,7 +36,12 @@ final class LinkedGoogleSync
         $refs=$this->em->getRDBRepository('McCalendarReference')->where(['provider'=>'google','entityType'=>$type,'calendarId'=>$calendars,'sourceDeleted'=>false,'OR'=>[['remoteDeleted'=>false],['remoteDeleted'=>null]]])->find();$seen=[];$counts=['checked'=>0,'updated'=>0,'unchanged'=>0,'providerPriority'=>0];$account=$this->em->getEntityById('OAuthAccount',$route['write']);if(!$account||$account->get('userId')!==$route['owner'])throw new RuntimeException('Invalid Google owner');$token=null;[$from,$to]=CalendarSyncWindow::bounds();
         foreach($refs as $ref){$id=$ref->get('entityId');$rid=$ref->get('remoteEventId');if(isset($seen[$rid]))continue;$seen[$rid]=true;$local=$this->em->getEntityById($type,$id);if($ref->get('remoteDeleted')===true)continue;if(!$local||($type==='Appuntamento'&&$local->get('syncConGoogle')===false)||$local->get('assignedUserId')!==$route['owner']||!in_array($local->get('status'),['Planned','Held'],true))continue;$start=$local->get('dateStart')?:$local->get('dateStartDate');if(!$start||$start<$from->format('Y-m-d')||$start>$to->format('Y-m-d'))continue;
             $token??=$tokens->get($route['write']);$url='https://www.googleapis.com/calendar/v3/calendars/'.rawurlencode($route['calendar']).'/events/'.rawurlencode($rid);$headers=['Authorization'=>'Bearer '.$token,'Accept'=>'application/json'];$res=$this->client->get($url,['headers'=>$headers]);if(in_array($res->getStatusCode(),[404,410],true))continue;if($res->getStatusCode()!==200)throw new RuntimeException('Google linked read failed');$remote=json_decode((string)$res->getBody(),true,512,JSON_THROW_ON_ERROR);if(($remote['id']??null)!==$rid)throw new RuntimeException('Google identity mismatch');$counts['checked']++;$payload=self::payload($local,$remote,$ref->get('syncFingerprint'));
-            if($payload===null){$counts['providerPriority']++;continue;}if(!$payload){$counts['unchanged']++;continue;}
+            if($payload===null){$counts['providerPriority']++;continue;}if(!$payload){
+                // The exact mapped Google event already has the CRM title and dates.
+                // Acknowledge the common baseline so subsequent Google edits can import.
+                if($apply){$fp=self::fingerprint($local);if($ref->get('syncFingerprint')!==$fp){$ref->set('syncFingerprint',$fp);$this->em->saveEntity($ref,['skipHooks'=>true,'silent'=>true]);}}
+                $counts['unchanged']++;continue;
+            }
             if($apply){if(empty($remote['etag']))throw new RuntimeException('Missing Google version');$headers['If-Match']=$remote['etag'];$res=$this->client->patch($url,['headers'=>$headers,'query'=>['sendUpdates'=>'none'],'json'=>$payload]);if($res->getStatusCode()===412){$counts['providerPriority']++;continue;}if($res->getStatusCode()!==200)throw new RuntimeException('Google linked update failed');$updated=json_decode((string)$res->getBody(),true,512,JSON_THROW_ON_ERROR);if(($updated['id']??null)!==$rid||self::payload($local,$updated,null)!==[])throw new RuntimeException('Google update mismatch');$ref->set('syncFingerprint',self::fingerprint($local));$this->em->saveEntity($ref,['skipHooks'=>true,'silent'=>true]);}
             $counts['updated']++;
         }return $counts;
