@@ -10,6 +10,16 @@ define('custom:views/appuntamento/popup-notification', [
     const AppuntamentoSync = AppuntamentoSyncModule.default || AppuntamentoSyncModule;
     const CallEsitoDefaults = CallEsitoDefaultsModule.default || CallEsitoDefaultsModule;
 
+    const hasRenewedTaskDeadline = function (model) {
+        const dateOnly = model.get('dateEndDate');
+        const value = dateOnly || model.get('dateEnd');
+        const previous = model.popupOriginalTaskDeadline;
+        if (!value || value === previous) return false;
+        const instant = Date.parse(dateOnly ? dateOnly + 'T23:59:59' : value.replace(' ', 'T') + 'Z');
+        const oldInstant = previous ? Date.parse(previous.length === 10 ? previous + 'T23:59:59' : previous.replace(' ', 'T') + 'Z') : null;
+        return Number.isFinite(instant) && instant > Date.now() && (!oldInstant || instant > oldInstant);
+    };
+
     const ESITO_POPUP_SCOPES = {
         Appuntamento: {
             layoutName: 'detailEsitoPopup',
@@ -102,6 +112,7 @@ define('custom:views/appuntamento/popup-notification', [
         Task: {
             layoutName: 'detailEsitoPopup',
             isComplete: function (model) {
+                if (model.get('status') === 'Deferred' && !hasRenewedTaskDeadline(model)) return false;
                 if (model.get('verificaInstallazioneContratto')) {
                     return ['Installato', 'Rinviato', 'Annullato'].includes(model.get('esitoVerificaInstallazione'));
                 }
@@ -117,6 +128,7 @@ define('custom:views/appuntamento/popup-notification', [
             },
             incompleteMessage: 'Aggiornare Stato (es. Completato), poi cliccare Salva.',
             getMissingFields: function (model) {
+                if (model.get('status') === 'Deferred' && !hasRenewedTaskDeadline(model)) return ['Nuova scadenza futura, successiva a quella attuale'];
                 if (model.get('verificaInstallazioneContratto')) {
                     return ['Installato', 'Rinviato', 'Annullato'].includes(model.get('esitoVerificaInstallazione')) ?
                         [] : ['Esito verifica installazione'];
@@ -224,6 +236,7 @@ define('custom:views/appuntamento/popup-notification', [
                             if (!current || current === legacy) model.set('testo', response.testo);
                         });
                     }).then(() => {
+                        if (entityType === 'Task') model.popupOriginalTaskDeadline = model.get('dateEndDate') || model.get('dateEnd');
                         this.esitoModel = model;
                         this.esitoEntityType = entityType;
 
@@ -250,6 +263,7 @@ define('custom:views/appuntamento/popup-notification', [
                                     this.setupPersistentTesto(view, model);
                                 }
 
+                                if (entityType === 'Task') this.setupTaskDeadline(view);
                                 if (entityType === 'Appuntamento') {
                                     this.setupAppuntamentoSottostatoFilter(view);
                                 }
@@ -276,6 +290,18 @@ define('custom:views/appuntamento/popup-notification', [
                 model.set('testo', testo, {silent: true});
                 Espo.Ui.success('Testo memorizzato per i prossimi messaggi.');
             }).finally(() => { this.rememberingTesto = false; });
+        }
+
+        setupTaskDeadline(recordView) {
+            const apply = () => {
+                const deferred = recordView.model.get('status') === 'Deferred';
+                if (deferred) recordView.setFieldNotReadOnly('dateEnd');
+                else recordView.setFieldReadOnly('dateEnd');
+                recordView.$el.find('.cell[data-name="dateEnd"] label').first().text(deferred ? 'Nuova scadenza' : 'Data di Scadenza');
+            };
+            this.listenTo(recordView.model, 'change:status', apply);
+            this.listenToOnce(recordView, 'after:render', apply);
+            window.setTimeout(apply, 0);
         }
 
         setupPersistentTesto(recordView, model) {
@@ -307,7 +333,7 @@ define('custom:views/appuntamento/popup-notification', [
 
         getEditableFieldNames(entityType) {
             if (entityType === 'Task') {
-                return ['status', 'esitoVerificaInstallazione'];
+                return ['status', 'esitoVerificaInstallazione', 'dateEnd'];
             }
 
             if (entityType === 'Call') {

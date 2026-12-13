@@ -26,7 +26,7 @@ class QuoteInstallazioneVerificaTaskSync
 
     public function syncFromQuote(Entity $quote, bool $allowQuoteLinkUpdate = true): void
     {
-        if ($quote->getEntityType() !== 'Quote') {
+        if (!ContractRecords::isContract($quote)) {
             return;
         }
 
@@ -71,7 +71,7 @@ class QuoteInstallazioneVerificaTaskSync
             'status' => $task->get('status') ?: 'Not Started',
             'priority' => $task->get('priority') ?: 'Normal',
             'dateEnd' => $dueStorage,
-            'parentType' => 'Quote',
+            'parentType' => $quote->getEntityType(),
             'parentId' => $quote->getId(),
             'verificaInstallazioneContratto' => true,
             'tipologia' => 'Verifica installazione',
@@ -166,6 +166,11 @@ class QuoteInstallazioneVerificaTaskSync
             return;
         }
 
+        if ($esito === 'Rinviato' && $task->get('status') === 'Not Started' &&
+            ($task->get('dateEnd') > gmdate('Y-m-d H:i:s') || $task->get('dateEndDate') > date('Y-m-d'))) {
+            return; // A user supplied the next verification deadline through the postponement action.
+        }
+
         if ($esito === 'Rinviato') {
             $task->set('status', 'Deferred');
             $note = 'Installazione rinviata: aggiornare la Data Installazione sul contratto '
@@ -216,7 +221,7 @@ class QuoteInstallazioneVerificaTaskSync
         $found = $this->entityManager
             ->getRDBRepository('Task')
             ->where([
-                'parentType' => 'Quote',
+                'parentType' => $quote->getEntityType(),
                 'parentId' => $quote->getId(),
                 'verificaInstallazioneContratto' => true,
                 'status!=' => 'Completed',
@@ -261,8 +266,8 @@ class QuoteInstallazioneVerificaTaskSync
 
     private function resolveQuoteFromTask(Entity $task): ?Entity
     {
-        if ($task->get('parentType') === 'Quote' && $task->get('parentId')) {
-            $quote = $this->entityManager->getEntityById('Quote', $task->get('parentId'));
+        if (in_array($task->get('parentType'), ['Quote', 'Contratti'], true) && $task->get('parentId')) {
+            $quote = $this->entityManager->getEntityById($task->get('parentType'), $task->get('parentId'));
 
             if ($quote) {
                 return $quote;
@@ -270,7 +275,7 @@ class QuoteInstallazioneVerificaTaskSync
         }
 
         $collection = $this->entityManager
-            ->getRDBRepository('Quote')
+            ->getRDBRepository($this->entityManager->hasRepository('Quote') ? 'Quote' : 'Contratti')
             ->where(['verificaInstallazioneTaskId' => $task->getId()])
             ->limit(0, 1)
             ->find();
