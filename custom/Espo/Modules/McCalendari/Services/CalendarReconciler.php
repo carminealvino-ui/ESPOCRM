@@ -87,7 +87,8 @@ final class CalendarReconciler
                     'isAllDay' => $data['allDay'],
                 ];
                 if($type==='Appuntamento'){
-                    unset($attributes['privato']);$attributes['name']='Appuntamento';
+                    unset($attributes['privato']);$attributes['name']=$data['name'];
+                    if ($meeting->isNew()) $attributes['syncConGoogle']=true;
                 }
                 $comparison = $attributes;
                 if ($data['allDay']) {
