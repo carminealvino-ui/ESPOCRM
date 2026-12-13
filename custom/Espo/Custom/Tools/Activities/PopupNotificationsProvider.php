@@ -606,6 +606,11 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
             return true;
         }
 
+        // Completed outcomes must never reappear through stale core reminders.
+        if (!$this->isPlannedActivity($entity) || $entity->get('esito')) {
+            return false;
+        }
+
         if (isset($this->historicalAppointmentPopupExclusions()[$entity->getId()])) {
             return false;
         }
@@ -632,6 +637,12 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
 
         if ($entityType && in_array($entityType, self::BLOCKED_POPUP_ENTITY_TYPES, true)) {
             return false;
+        }
+
+        if ($entityType === 'Appuntamento') {
+            if (!$entityId) return false;
+            $entity = $this->entityManager->getEntityById('Appuntamento', $entityId);
+            return $entity && $this->isPopupEligible($entity);
         }
 
         // Core reminders can still include Deferred tasks. Apply the same status
