@@ -69,14 +69,20 @@ final class CalendarReconciler
                 $sameTime = $data['allDay']
                     ? ['dateStartDate' => $dates['dateStartDate'], 'dateEndDate' => $dates['dateEndDate']]
                     : ['dateStart' => $dates['dateStart'], 'dateEnd' => $dates['dateEnd']];
-                if ($this->entityManager->getRDBRepository($type)->where($sameTime + [
-                    'assignedUserId' => $ownerId, 'id!=' => $link ? $meeting->getId() : '',
-                ])->findOne()) {
-                    return 'sameTimeRequiresReview';
+                // Simultaneous events are valid. Reuse an unambiguous exact private
+                // copy when another connected calendar exposes the same event.
+                if (!$link && $type === 'Meeting') {
+                    $matches = $this->entityManager->getRDBRepository($type)->where($sameTime + [
+                        'assignedUserId' => $ownerId, 'name' => $data['name'], 'privato' => true,
+                    ])->find();
+                    $copies = [];
+                    foreach ($matches as $copy) $copies[] = $copy;
+                    if (count($copies) > 1) return 'ambiguousRequiresReview';
+                    if (count($copies) === 1) $meeting = $copies[0];
                 }
                 $attributes = $dates + [
                     'assignedUserId' => $ownerId, 'name' => $data['name'], 'privato' => true,
-                    'status' => $link && $meeting->get('status') === 'Held' ? 'Held' : 'Planned',
+                    'status' => $meeting->get('status') === 'Held' ? 'Held' : 'Planned',
                     'isAllDay' => $data['allDay'],
                 ];
                 if($type==='Appuntamento'){
