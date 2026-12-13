@@ -3,11 +3,6 @@
         "rows": [
             [
                 {
-                    "name": "dateEnd"
-                }
-            ],
-            [
-                {
                     "name": "esitoVerificaInstallazione"
                 }
             ],
@@ -17,6 +12,11 @@
                 },
                 {
                     "name": "dateCompleted"
+                }
+            ],
+            [
+                {
+                    "name": "dateEnd"
                 }
             ]
         ],
