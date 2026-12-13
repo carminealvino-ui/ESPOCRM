@@ -377,7 +377,10 @@ define('custom:views/appuntamento/popup-notification', [
                 }
 
                 try {
-                    fieldView.fetch();
+                    const attributes = fieldView.fetch();
+                    if (attributes && typeof attributes === 'object') {
+                        (recordView.model || this.esitoModel).set(attributes, {silent: true});
+                    }
                 } catch (e) {
                     // Campi read-only o DOM non pronto: ignora.
                 }

@@ -33,7 +33,8 @@ class RescheduleDeferred implements BeforeSave, AfterSave
             if ($reminders) $entity->set('reminders', $reminders);
         }
         // Deferred is an action here: the renewed task must become eligible again at its new deadline.
-        $entity->set(['status'=>'Not Started','dateCompleted'=>null]);
+        $entity->set(['status'=>'Not Started','dateCompleted'=>null,'dateEnd'=>$due]);
+        $entity->set('reminders', [(object) ['type'=>'Popup','seconds'=>0]]);
         if ($entity->getId()) $this->rescheduled[$entity->getId()] = $due;
     }
 
@@ -44,9 +45,7 @@ class RescheduleDeferred implements BeforeSave, AfterSave
         if (!$due) return;
         $date = new \DateTimeImmutable($due, new \DateTimeZone('UTC'));
         foreach ($this->entityManager->getRDBRepository('Reminder')->where(['entityType'=>'Task','entityId'=>$entity->getId()])->find() as $r) {
-            $remindAt = $date->modify('-'.(int)$r->get('seconds').' seconds')->format('Y-m-d H:i:s');
-            if ($remindAt <= gmdate('Y-m-d H:i:s')) $remindAt = $due;
-            $r->set(['startAt'=>$due,'remindAt'=>$remindAt,'isSubmitted'=>false]);
+            $r->set(['startAt'=>$due,'remindAt'=>$due,'seconds'=>0,'isSubmitted'=>false]);
             $this->entityManager->saveEntity($r, ['skipHooks'=>true,'silent'=>true]);
         }
     }
