@@ -75,7 +75,7 @@ final class CalendarReconciler
                     return 'sameTimeRequiresReview';
                 }
                 $attributes = $dates + [
-                    'assignedUserId' => $ownerId, 'name' => $provider === 'google' && $type === 'Meeting' ? $data['name'] : 'Impegno privato', 'privato' => true,
+                    'assignedUserId' => $ownerId, 'name' => $data['name'], 'privato' => true,
                     'status' => $link && $meeting->get('status') === 'Held' ? 'Held' : 'Planned',
                     'isAllDay' => $data['allDay'],
                 ];
