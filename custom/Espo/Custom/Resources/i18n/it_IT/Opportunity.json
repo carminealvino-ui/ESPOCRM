@@ -40,7 +40,6 @@
         "contacts": "Referenti",
         "contactRole": "Ruolo Referente",
         "installazione": "Installazione",
-        "installatore": "Installatore",
         "importoProvvigione": "Importo Provvigione",
         "importoProvvigioneCurrency": "Importo Provvigione (Valuta)",
         "importoProvvigioneConverted": "Importo Provvigione (Convertito)",
@@ -74,7 +73,8 @@
         "fornitorePartner": "Fornitore/Partner",
         "productBrand": "Brand",
         "leadSource": "Fonte Lead",
-        "productCategory": "Prodotto - Categoria"
+        "productCategory": "Prodotto - Categoria",
+        "priceBook": "Listino Prezzi"
     },
     "links": {
         "cAP": "CAP",

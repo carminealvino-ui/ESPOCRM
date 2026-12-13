@@ -101,6 +101,7 @@ class OpportunityPriceBookResolver
 
         $best = null;
         $bestScore = -1;
+        $ambiguous = false;
 
         foreach ($collection as $priceBook) {
             if (!$this->isEffectiveOnDate($priceBook, $refDate)) {
@@ -112,10 +113,13 @@ class OpportunityPriceBookResolver
             if ($score > $bestScore) {
                 $bestScore = $score;
                 $best = $priceBook;
+                $ambiguous = false;
+            } elseif ($score === $bestScore) {
+                $ambiguous = true;
             }
         }
 
-        return $best;
+        return $ambiguous ? null : $best;
     }
 
     /**
@@ -132,7 +136,7 @@ class OpportunityPriceBookResolver
         }
 
         return [
-            'name*' => $brandKey,
+            'name*' => $brandKey.'%',
         ];
     }
 
@@ -184,7 +188,10 @@ class OpportunityPriceBookResolver
             }
         }
 
-        return $this->nameMatchesReferenceMonth($priceBook->get('name'), $refDate);
+        // Evergreen catalogues do not carry a monthly edition in their name.
+        $name = (string) $priceBook->get('name');
+        $monthly = preg_match('/(?:'.implode('|', self::IT_MONTHS).')\\s+\\d{4}/iu', $name);
+        return !$monthly || $this->nameMatchesReferenceMonth($name, $refDate);
     }
 
     private function scoreCandidate(Entity $priceBook, string $refDate, string $brandKey): int

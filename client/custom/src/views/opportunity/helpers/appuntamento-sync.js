@@ -342,7 +342,9 @@ define('custom:views/opportunity/helpers/appuntamento-sync', [], function () {
             return true;
         }
 
-        return nameMatchesReferenceMonth(priceBook.name, refDate);
+        // Evergreen catalogues remain valid; month-labelled books must match the reference month.
+        return !IT_MONTHS.slice(1).some(month => new RegExp(month + '\\s+\\d{4}', 'i').test(priceBook.name || '')) ||
+            nameMatchesReferenceMonth(priceBook.name, refDate);
     };
 
     const scoreCandidate = function (priceBook, refDate, brandKey) {
@@ -411,7 +413,7 @@ define('custom:views/opportunity/helpers/appuntamento-sync', [], function () {
     };
 
     const resolvePriceBook = function (view) {
-        if (!view.model.has('priceBookId')) {
+        if (!view.getMetadata().get(['entityDefs', 'Opportunity', 'fields', 'priceBook'])) {
             return Promise.resolve();
         }
 
@@ -437,6 +439,7 @@ define('custom:views/opportunity/helpers/appuntamento-sync', [], function () {
 
             let best = null;
             let bestScore = -1;
+            let ambiguous = false;
 
             response.list.forEach(item => {
                 if (!isEffectiveOnDate(item, refDate)) {
@@ -448,10 +451,13 @@ define('custom:views/opportunity/helpers/appuntamento-sync', [], function () {
                 if (score > bestScore) {
                     bestScore = score;
                     best = item;
+                    ambiguous = false;
+                } else if (score === bestScore) {
+                    ambiguous = true;
                 }
             });
 
-            if (!best) {
+            if (!best || ambiguous) {
                 return;
             }
 
