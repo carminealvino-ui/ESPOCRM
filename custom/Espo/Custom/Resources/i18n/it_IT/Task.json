@@ -5,7 +5,7 @@
     "fields": {
         "opportunita": "Opportunità",
         "privato": "Privato",
-        "tipologia": "Tipologia del compito",
+        "tipologia": "Tipo",
         "verificaInstallazioneContratto": "Verifica installazione (auto)",
         "esitoVerificaInstallazione": "Esito verifica installazione"
     },
@@ -15,16 +15,16 @@
     "options": {
         "tipologia": {
             "": "",
-            "Telefonata": "Telefonata",
-            "Email": "Email",
-            "Preparazione Documento": "Preparazione Documento",
-            "Sollecito": "Sollecito",
-            "Verifica installazione": "Verifica installazione",
-            "Pagamento": "Pagamento",
-            "Archiviazione": "Archiviazione",
-            "Appuntamento": "Appuntamento",
-            "Altro": "Altro",
-            "WhatsApp": "WhatsApp"
+            "Telefonata": "☎ Telefonata",
+            "Email": "✉ Email",
+            "Preparazione Documento": "▤ Preparazione Documento",
+            "Sollecito": "❗ Sollecito",
+            "Verifica installazione": "🔧 Verifica installazione",
+            "Pagamento": "€ Pagamento",
+            "Archiviazione": "🗂 Archiviazione",
+            "Appuntamento": "📅 Appuntamento",
+            "Altro": "☑ Altro",
+            "WhatsApp": "💬 WhatsApp"
         },
         "esitoVerificaInstallazione": {
             "": "",

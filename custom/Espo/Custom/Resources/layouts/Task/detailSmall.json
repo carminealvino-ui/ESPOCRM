@@ -11,7 +11,17 @@
             ],
             [
                 {
+                    "name": "tipologia"
+                }
+            ],
+            [
+                {
                     "name": "parent"
+                }
+            ],
+            [
+                {
+                    "name": "esitoVerificaInstallazione"
                 }
             ],
             [
