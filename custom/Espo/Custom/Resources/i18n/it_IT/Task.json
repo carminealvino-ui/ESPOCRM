@@ -23,7 +23,8 @@
             "Pagamento": "Pagamento",
             "Archiviazione": "Archiviazione",
             "Appuntamento": "Appuntamento",
-            "Altro": "Altro"
+            "Altro": "Altro",
+            "WhatsApp": "WhatsApp"
         },
         "esitoVerificaInstallazione": {
             "": "",

@@ -1,6 +1,6 @@
 define('custom:helpers/task-type', [], function () {
     const symbols = {
-        'Telefonata': '☎', 'Email': '✉', 'Pagamento': '€',
+        'Telefonata': '☎', 'Email': '✉', 'Pagamento': '€', 'WhatsApp': '💬',
         'Archiviazione': '🗂', 'Preparazione Documento': '▤',
         'Sollecito': '❗', 'Verifica installazione': '🔧',
         'Appuntamento': '📅', 'Altro': '☑',

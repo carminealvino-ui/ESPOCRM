@@ -65,7 +65,8 @@
                 "Pagamento",
                 "Archiviazione",
                 "Appuntamento",
-                "Altro"
+                "Altro",
+                "WhatsApp"
             ],
             "style": {
                 "": null,
