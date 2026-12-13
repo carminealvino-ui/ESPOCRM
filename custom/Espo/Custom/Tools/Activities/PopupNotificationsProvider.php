@@ -624,6 +624,26 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
         return $dateStart <= PendingCallDateTime::popupEligibilityCutoff();
     }
 
+    /** The task's current deadline takes precedence over a stale reminder timestamp. */
+    private function isTaskReminderDue(Entity $task, Item $item): bool
+    {
+        $due = $task->get('dateEnd');
+        if (!$due && $task->get('dateEndDate')) {
+            $due = (new \DateTimeImmutable($task->get('dateEndDate').' 23:59:59', new \DateTimeZone('Europe/Rome')))
+                ->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        }
+        if (!$due) return false;
+        $seconds = 0;
+        if (!str_starts_with($item->getId(), 'past-')) {
+            $reminder = $this->entityManager->getEntityById('Reminder', $item->getId());
+            if ($reminder && $reminder->get('entityType') === 'Task' && $reminder->get('entityId') === $task->getId()) {
+                $seconds = max(0, (int) $reminder->get('seconds'));
+            }
+        }
+        $eligibleAt = (new \DateTimeImmutable($due, new \DateTimeZone('UTC')))->modify('-'.$seconds.' seconds');
+        return $eligibleAt->getTimestamp() <= time();
+    }
+
     private function isItemVisible(Item $item): bool
     {
         $data = $item->getData();
@@ -649,7 +669,7 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
         // policy as overdue/custom reminders before returning the popup queue.
         if ($entityType === 'Task' && $entityId) {
             $entity = $this->entityManager->getEntityById('Task', $entityId);
-            return $entity && $this->isPlannedActivity($entity);
+            return $entity && $this->isPlannedActivity($entity) && $this->isTaskReminderDue($entity, $item);
         }
 
         if ($entityType === 'Call' && $entityId) {
