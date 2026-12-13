@@ -46,6 +46,7 @@ final class CalendarReconciler
 
             $meeting = $link ? $this->entityManager->getRDBRepository($type)
                 ->where(['id' => $link->get('entityId')])->forUpdate()->findOne() : $this->entityManager->getNewEntity($type);
+            if ($meeting && !$data['removed']) $this->ensureCalendarOwner($meeting, $ownerId);
             if (!$meeting || ($link && ($link->get('userId') !== $ownerId ||
                 $link->get('syncFingerprint') !== $this->fingerprint($meeting)))) {
                 return 'localChangeRequiresReview';
@@ -109,6 +110,7 @@ final class CalendarReconciler
 
             $options = ['skipHooks' => true, 'silent' => true];
             $this->entityManager->saveEntity($meeting, $options);
+            $this->ensureCalendarOwner($meeting, $ownerId);
             if (!$link) {
                 $link = $this->entityManager->getNewEntity('McCalendarReference');
                 $link->set([
@@ -122,6 +124,18 @@ final class CalendarReconciler
             $this->entityManager->saveEntity($link, $options);
             return $result;
         });
+    }
+
+    /** Local calendar participation only; no provider RSVP or messages. */
+    private function ensureCalendarOwner(object $meeting, string $ownerId): void
+    {
+        if ($meeting->getEntityType() !== 'Meeting' || !$meeting->get('id') ||
+            !$meeting->get('privato') || $meeting->get('assignedUserId') !== $ownerId ||
+            $meeting->get('status') === 'Not Held') return;
+        $relation = $this->entityManager->getRDBRepository('Meeting')->getRelation($meeting, 'users');
+        if (!$relation->isRelatedById($ownerId)) {
+            $relation->relateById($ownerId, ['status'=>'None'], ['skipHooks'=>true]);
+        }
     }
 
     private function fingerprint(object $meeting): string
