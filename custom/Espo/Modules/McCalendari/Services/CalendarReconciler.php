@@ -48,7 +48,7 @@ final class CalendarReconciler
                 ->where(['id' => $link->get('entityId')])->forUpdate()->findOne() : $this->entityManager->getNewEntity($type);
             if ($meeting && !$data['removed']) $this->ensureCalendarOwner($meeting, $ownerId);
             if (!$meeting || ($link && ($link->get('userId') !== $ownerId ||
-                $link->get('syncFingerprint') !== $this->fingerprint($meeting)))) {
+                !$this->matchesSyncBaseline($meeting, $link->get('syncFingerprint'))))) {
                 return 'localChangeRequiresReview';
             }
             if ($link && $data['removed'] && $link->get('remoteDeleted')) {
@@ -103,6 +103,11 @@ final class CalendarReconciler
                     }
                 }
                 if ($unchanged) {
+                    $current=$this->fingerprint($meeting);
+                    if ($link->get('syncFingerprint')!==$current) {
+                        $link->set('syncFingerprint',$current);
+                        $this->entityManager->saveEntity($link,['skipHooks'=>true,'silent'=>true]);
+                    }
                     return 'unchanged';
                 }
                 $meeting->set($attributes);
@@ -140,6 +145,22 @@ final class CalendarReconciler
     }
 
     private function fingerprint(object $meeting): string
+    {
+        $copy=clone $meeting;
+        if ($copy->get('dateStartDate') || $copy->get('dateEndDate')) $copy->set(['dateStart'=>null,'dateEnd'=>null]);
+        return $this->legacyFingerprint($copy);
+    }
+
+    private function matchesSyncBaseline(object $meeting, ?string $stored): bool
+    {
+        if (!$stored) return false;
+        $variants=[$meeting];
+        if ($meeting->get('status')==='Held') { $copy=clone $meeting; $copy->set('status','Planned'); $variants[]=$copy; }
+        foreach($variants as $candidate) if ($this->fingerprint($candidate)===$stored || $this->legacyFingerprint($candidate)===$stored) return true;
+        return false;
+    }
+
+    private function legacyFingerprint(object $meeting): string
     {
         $fields = ['assignedUserId', 'name', 'privato', 'dateStart', 'dateEnd', 'status'];
         if($meeting->getEntityType()==='Appuntamento')unset($fields[2]);

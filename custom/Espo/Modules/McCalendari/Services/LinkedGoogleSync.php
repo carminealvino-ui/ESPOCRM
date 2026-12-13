@@ -26,6 +26,7 @@ final class LinkedGoogleSync
     }
     public static function fingerprint(object $record): string
     {
+        if($record->get('dateStartDate')||$record->get('dateEndDate')){ $record=clone $record; $record->set(['dateStart'=>null,'dateEnd'=>null]); }
         $fields=['assignedUserId','name','privato','dateStart','dateEnd','status'];if($record->getEntityType()==='Appuntamento')$fields=['assignedUserId','name','dateStart','dateEnd','status'];if($record->get('dateStartDate')||$record->get('dateEndDate'))array_push($fields,'dateStartDate','dateEndDate');return hash('sha256',json_encode(array_map($record->get(...),$fields),JSON_THROW_ON_ERROR));
     }
     public function run(array $route,CalendarAccessToken $tokens,bool $apply=true): array
