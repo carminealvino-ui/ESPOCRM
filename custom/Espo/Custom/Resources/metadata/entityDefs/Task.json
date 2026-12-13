@@ -6,6 +6,7 @@
                 "Prospect",
                 "Lead",
                 "Opportunity",
+                "Contratti",
                 "FornitorePartner",
                 "Provvigione"
             ]
@@ -25,7 +26,9 @@
         },
         "dateCompleted": {
             "useNumericFormat": true,
-            "minuteStep": 30
+            "minuteStep": 30,
+            "required": false,
+            "notNull": false
         },
         "createdAt": {
             "useNumericFormat": true,
@@ -57,16 +60,44 @@
                 "Telefonata",
                 "Email",
                 "Preparazione Documento",
-                "Sollecito"
+                "Sollecito",
+                "Verifica installazione",
+                "Pagamento",
+                "Archiviazione",
+                "Appuntamento",
+                "Altro"
             ],
             "style": {
                 "": null,
                 "Telefonata": null,
                 "Email": null,
                 "Preparazione Documento": null,
-                "Sollecito": null
+                "Sollecito": null,
+                "Verifica installazione": null
             },
             "default": "",
+            "isCustom": true,
+            "audited": true
+        },
+        "verificaInstallazioneContratto": {
+            "type": "bool",
+            "default": false,
+            "readOnly": true,
+            "isCustom": true
+        },
+        "esitoVerificaInstallazione": {
+            "type": "enum",
+            "options": [
+                "",
+                "Installato",
+                "Rinviato",
+                "Annullato"
+            ],
+            "style": {
+                "Installato": "success",
+                "Rinviato": "warning",
+                "Annullato": "danger"
+            },
             "isCustom": true
         }
     },

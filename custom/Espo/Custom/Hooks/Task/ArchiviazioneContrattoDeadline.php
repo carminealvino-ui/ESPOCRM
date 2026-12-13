@@ -29,6 +29,10 @@ class ArchiviazioneContrattoDeadline implements BeforeSave, AfterSave
 
     public function beforeSave(Entity $entity, SaveOptions $options): void
     {
+        if ($entity->getEntityType() === 'Task' && !$entity->get('tipologia') &&
+            preg_match('/^Archiviare contratto firmato\s+\S+/iu', trim((string)$entity->get('name')))) {
+            $entity->set('tipologia', 'Archiviazione');
+        }
         if ($entity->getEntityType() !== 'Task' ||
             !preg_match('/^Archiviare contratto firmato\s+\S+/iu', trim((string)$entity->get('name'))) ||
             in_array($entity->get('status'), ['Completed', 'Canceled'], true)) return;

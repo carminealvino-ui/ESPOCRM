@@ -492,6 +492,7 @@ class WeeklyAvailability
             }
         }
         $taskColors = [];
+        $taskTypes = [];
         if ($this->acl->checkScope('Task', 'read')) {
             $utc = new \DateTimeZone('UTC');
             $dates = [['dateEnd>=' => $start->setTimezone($utc)->format('Y-m-d H:i:s'),
@@ -505,9 +506,10 @@ class WeeklyAvailability
                 if ($task->hasRelation('collaborators')) $ids = array_merge($ids, $task->getLinkMultipleIdList('collaborators'));
                 if (!in_array($userId, $ids, true)) continue;
                 $taskColors[$task->getId()] = $this->taskCalendarColor($task);
+                $taskTypes[$task->getId()] = $task->get('tipologia') ?: '';
             }
         }
-        return ['events' => $events, 'managedDates' => $managedDates, 'brands' => $brands, 'brandColors' => $brandColors, 'meetingColors' => $meetingColors, 'taskColors' => $taskColors,
+        return ['events' => $events, 'managedDates' => $managedDates, 'brands' => $brands, 'brandColors' => $brandColors, 'meetingColors' => $meetingColors, 'taskColors' => $taskColors, 'taskTypes' => $taskTypes,
             'rules' => $rules, 'appointmentAvailability' => $appointmentAvailability];
     }
 

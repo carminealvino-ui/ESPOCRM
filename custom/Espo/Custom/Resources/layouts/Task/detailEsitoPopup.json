@@ -3,6 +3,11 @@
         "rows": [
             [
                 {
+                    "name": "tipologia"
+                }
+            ],
+            [
+                {
                     "name": "esitoVerificaInstallazione"
                 }
             ],

@@ -4,7 +4,8 @@ define('custom:views/appuntamento/popup-notification', [
     'crm:views/meeting/popup-notification',
     'custom:views/opportunity/helpers/appuntamento-sync',
     'custom:helpers/call-esito-popup-defaults',
-], function (MeetingPopupModule, AppuntamentoSyncModule, CallEsitoDefaultsModule) {
+    'custom:helpers/task-type',
+], function (MeetingPopupModule, AppuntamentoSyncModule, CallEsitoDefaultsModule, TaskType) {
 
     const Parent = MeetingPopupModule.default || MeetingPopupModule;
     const AppuntamentoSync = AppuntamentoSyncModule.default || AppuntamentoSyncModule;
@@ -293,6 +294,17 @@ define('custom:views/appuntamento/popup-notification', [
         }
 
         setupTaskDeadline(recordView) {
+            const updateType = () => {
+                const type = recordView.model.get('tipologia');
+                this.$el.find('[data-role="task-type"]').text(TaskType.symbol(type) + ' ' + TaskType.label(type));
+            };
+            const $collapse = this.$el.find('[data-action="collapse"]');
+            $collapse.hide();
+            if (!this.$el.find('[data-role="task-type"]').length) {
+                $collapse.after('<div class="cell text-primary" data-role="task-type"></div>');
+            }
+            this.listenTo(recordView.model, 'change:tipologia', updateType);
+            updateType();
             const apply = () => {
                 const model = recordView.model;
                 if (model.get('status') === 'Completed' && !model.get('dateCompleted')) {
@@ -337,7 +349,7 @@ define('custom:views/appuntamento/popup-notification', [
 
         getEditableFieldNames(entityType) {
             if (entityType === 'Task') {
-                return ['status', 'esitoVerificaInstallazione', 'dateEnd'];
+                return ['status', 'esitoVerificaInstallazione', 'dateEnd', 'tipologia'];
             }
 
             if (entityType === 'Call') {

@@ -8,7 +8,8 @@
 define('custom:views/calendar/calendar', [
     'crm:views/calendar/calendar',
     'custom:helpers/appuntamento-duration',
-], function (CalendarViewModule, AppuntamentoDurationHelper) {
+    'custom:helpers/task-type',
+], function (CalendarViewModule, AppuntamentoDurationHelper, TaskType) {
 
     const Dep = CalendarViewModule.default || CalendarViewModule;
     const DEFAULT_DURATION_SECONDS = 5400;
@@ -79,10 +80,14 @@ define('custom:views/calendar/calendar', [
             return event;
         },
 
-        applyTaskColors: function (events, colors) {
+        applyTaskColors: function (events, colors, types) {
             events.forEach(event => {
                 const id = event.recordId || String(event.id).replace(/^Task-/, '');
                 if (event.scope !== 'Task' || !Object.prototype.hasOwnProperty.call(colors || {}, id)) return;
+                if (types && Object.prototype.hasOwnProperty.call(types, id)) {
+                    event.taskOriginalTitle = event.taskOriginalTitle || event.title || event.name || '';
+                    event.title = TaskType.title(event.taskOriginalTitle, types[id]);
+                }
                 const color = colors[id];
                 event.color = event.backgroundColor = event.borderColor = color;
                 event.textColor = this.getContrastTextColor(color);
@@ -120,7 +125,7 @@ define('custom:views/calendar/calendar', [
                 Espo.Ajax.getRequest('WorkingTimeCalendar/action/weekEvents', {userId: userId, from: start, to: end})
                     .then(result => {
                         this.applyBusinessMeetingColors(events, result.meetingColors);
-                        this.applyTaskColors(events, result.taskColors);
+                        this.applyTaskColors(events, result.taskColors, result.taskTypes);
                         if (!showAvailability) { callback(events); return; }
                         const dates = new Set(result.managedDates);
                         const dayOf = event => event.dateStartDate || moment(event.start).tz('Europe/Rome').format('YYYY-MM-DD');
@@ -161,7 +166,7 @@ define('custom:views/calendar/calendar', [
                 }).then(result => {
                     result.users.forEach(user => {
                         this.applyBusinessMeetingColors(original, user.meetingColors);
-                        this.applyTaskColors(original, user.taskColors);
+                        this.applyTaskColors(original, user.taskColors, user.taskTypes);
                     });
                     if (!this.enabledScopeList.includes('Disponibilita')) { callback(original); return; }
                     const datesByUser = new Map(result.users.map(user => [user.userId, new Set(user.managedDates)]));
