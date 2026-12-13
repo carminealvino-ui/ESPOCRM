@@ -629,7 +629,7 @@ class PopupNotificationsProvider extends BasePopupNotificationsProvider
     {
         $due = $task->get('dateEnd');
         if (!$due && $task->get('dateEndDate')) {
-            $due = (new \DateTimeImmutable($task->get('dateEndDate').' 23:59:59', new \DateTimeZone('Europe/Rome')))
+            $due = (new \DateTimeImmutable($task->get('dateEndDate').' 09:00:00', new \DateTimeZone('Europe/Rome')))
                 ->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
         }
         if (!$due) return false;

@@ -52,7 +52,7 @@ class RescheduleDeferred implements BeforeSave, AfterSave
 
     private static function deadline(?string $dateTime, ?string $date): ?string
     {
-        if ($date) return (new \DateTimeImmutable($date.' 23:59:59', new \DateTimeZone('Europe/Rome')))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        if ($date) return (new \DateTimeImmutable($date.' 09:00:00', new \DateTimeZone('Europe/Rome')))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
         return $dateTime ?: null;
     }
 }

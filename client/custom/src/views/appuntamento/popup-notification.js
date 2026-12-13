@@ -15,7 +15,7 @@ define('custom:views/appuntamento/popup-notification', [
         const value = dateOnly || model.get('dateEnd');
         const previous = model.popupOriginalTaskDeadline;
         if (!value || value === previous) return false;
-        const instant = Date.parse(dateOnly ? dateOnly + 'T23:59:59' : value.replace(' ', 'T') + 'Z');
+        const instant = Date.parse(dateOnly ? dateOnly + 'T09:00:00' : value.replace(' ', 'T') + 'Z');
         const oldInstant = previous ? Date.parse(previous.length === 10 ? previous + 'T23:59:59' : previous.replace(' ', 'T') + 'Z') : null;
         return Number.isFinite(instant) && instant > Date.now() && (!oldInstant || instant > oldInstant);
     };
